@@ -1,0 +1,300 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Twiggy Genie — Safe AI Food Ordering</title>
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <!-- Auth Overlay -->
+  <div id="auth-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="auth-title">
+    <div class="modal-card">
+      <div class="modal-brand">
+        <span class="brand-mark">T</span>
+        <div>
+          <h1 id="auth-title">Twiggy <span class="accent">Genie</span></h1>
+          <p class="muted small">Safe, MCP-powered food ordering across 6 Indian cities</p>
+        </div>
+      </div>
+
+      <div class="segmented" role="tablist">
+        <button id="tab-login" class="seg-btn active" type="button">Log in</button>
+        <button id="tab-signup" class="seg-btn" type="button">Sign up</button>
+      </div>
+
+      <form id="auth-form" class="stack gap-12">
+        <label class="field">
+          <span>Email</span>
+          <input id="auth-email" type="email" required placeholder="you@example.com" />
+        </label>
+        <label class="field">
+          <span>Password</span>
+          <input id="auth-password" type="password" required minlength="6" placeholder="At least 6 characters" />
+        </label>
+
+        <div id="signup-extra" class="stack gap-12 hidden">
+          <label class="field">
+            <span>Display name</span>
+            <input id="auth-name" type="text" placeholder="Priya Sharma" />
+          </label>
+          <div class="grid-2 gap-10">
+            <label class="field">
+              <span>City</span>
+              <select id="auth-city"></select>
+            </label>
+            <label class="field">
+              <span>Diet</span>
+              <select id="auth-diet">
+                <option value="veg">Veg</option>
+                <option value="jain">Jain</option>
+                <option value="eggetarian">Eggetarian</option>
+                <option value="nonveg">Non-veg</option>
+              </select>
+            </label>
+          </div>
+          <label class="field">
+            <span>Default budget (₹, optional)</span>
+            <input id="auth-budget" type="number" min="50" step="10" placeholder="500" />
+          </label>
+          <label class="field">
+            <span>Delivery address</span>
+            <input id="auth-address" type="text" placeholder="Flat 4B, Indiranagar 100ft Rd" />
+          </label>
+          <div class="field">
+            <span>Allergens to block (enforced in code)</span>
+            <div id="auth-allergens" class="chip-grid"></div>
+          </div>
+        </div>
+
+        <p id="auth-error" class="form-error hidden"></p>
+        <button id="auth-submit" class="btn btn-primary btn-block" type="submit">Log in</button>
+      </form>
+
+      <div class="divider"><span>or</span></div>
+      <button id="demo-btn" class="btn btn-soft btn-block" type="button">
+        Quick Demo — Bengaluru Veg (no peanuts, ₹500 budget)
+      </button>
+    </div>
+  </div>
+
+  <!-- Profile Edit Modal -->
+  <div id="profile-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true">
+    <div class="modal-card">
+      <div class="row-between">
+        <h2>Edit Safety Profile</h2>
+        <button id="close-profile-btn" class="icon-btn" type="button" aria-label="Close">✕</button>
+      </div>
+      <form id="profile-form" class="stack gap-12" style="margin-top:12px;">
+        <div class="grid-2 gap-10">
+          <label class="field">
+            <span>City</span>
+            <select id="prof-city"></select>
+          </label>
+          <label class="field">
+            <span>Diet</span>
+            <select id="prof-diet">
+              <option value="veg">Veg</option>
+              <option value="jain">Jain</option>
+              <option value="eggetarian">Eggetarian</option>
+              <option value="nonveg">Non-veg</option>
+            </select>
+          </label>
+        </div>
+        <label class="field">
+          <span>Default budget (₹)</span>
+          <input id="prof-budget" type="number" min="50" step="10" placeholder="500" />
+        </label>
+        <label class="field">
+          <span>Delivery address</span>
+          <input id="prof-address" type="text" placeholder="Your drop point" />
+        </label>
+        <div class="field">
+          <span>Allergens blocked by MCP tools</span>
+          <div id="prof-allergens" class="chip-grid"></div>
+        </div>
+        <button class="btn btn-primary btn-block" type="submit">Save Profile</button>
+      </form>
+    </div>
+  </div>
+
+  <!-- Group Order Guest View Modal -->
+  <div id="group-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true">
+    <div class="modal-card">
+      <div class="row-between">
+        <h2 id="group-modal-title">Group Order</h2>
+        <button id="close-group-btn" class="icon-btn" type="button">✕</button>
+      </div>
+      <p class="muted small" id="group-modal-meta"></p>
+      <div id="group-items-list" class="stack gap-8" style="margin:12px 0;"></div>
+      <div class="stack gap-8" id="group-add-form">
+        <div class="grid-2 gap-8">
+          <input id="group-participant" type="text" placeholder="Your name (e.g. Aarav)" />
+          <input id="group-dish-id" type="text" placeholder="Dish ID (e.g. D0002)" />
+        </div>
+        <button id="group-add-btn" class="btn btn-primary btn-sm" type="button">Add Dish (Host Guardrails Checked)</button>
+        <p id="group-error" class="form-error hidden"></p>
+      </div>
+      <div class="row gap-8" style="margin-top:12px;">
+        <button id="group-merge-btn" class="btn btn-soft btn-block hidden" type="button">Merge Into My Cart</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Main App Shell -->
+  <div class="app-shell">
+    <!-- Left Sidebar -->
+    <aside class="sidebar">
+      <div class="brand-header">
+        <span class="brand-mark">T</span>
+        <div>
+          <div class="brand-title">Twiggy <span class="accent">Genie</span></div>
+          <div class="brand-sub">MCP · Guardrails in Code</div>
+        </div>
+      </div>
+
+      <section class="card profile-card">
+        <div class="row-between">
+          <strong id="user-name">Guest</strong>
+          <button id="edit-profile-btn" class="link-btn" type="button">Edit</button>
+        </div>
+        <div id="user-meta" class="muted small"></div>
+        <div id="user-badges" class="badge-row"></div>
+        <div class="row-between" style="margin-top:8px;">
+          <span class="tiny muted" id="user-address"></span>
+          <button id="logout-btn" class="link-btn danger" type="button">Sign out</button>
+        </div>
+      </section>
+
+      <section id="usual-card" class="card hidden">
+        <div class="section-label">Your Usual</div>
+        <div id="usual-body" class="small"></div>
+        <button id="order-usual-btn" class="btn btn-soft btn-sm btn-block" type="button" style="margin-top:8px;">Reorder Usual</button>
+      </section>
+
+      <section class="card">
+        <div class="section-label" id="suggestions-label">Suggestions</div>
+        <div id="suggestions-list" class="stack gap-6"></div>
+      </section>
+
+      <section class="card">
+        <div class="row-between">
+          <span class="section-label" style="margin:0;">Orders</span>
+          <button id="refresh-orders-btn" class="link-btn" type="button">Refresh</button>
+        </div>
+        <div id="orders-list" class="stack gap-8" style="margin-top:8px;"></div>
+      </section>
+
+      <section class="card">
+        <div class="row-between">
+          <span class="section-label" style="margin:0;">Group Order</span>
+          <button id="create-group-btn" class="link-btn" type="button">+ New</button>
+        </div>
+        <div id="group-status" class="small muted" style="margin-top:6px;">Create a shareable link so friends can add dishes (host safety rules apply).</div>
+      </section>
+
+      <section class="card">
+        <div class="section-label">Guardrail Events</div>
+        <div id="guardrail-log" class="stack gap-6 small"></div>
+      </section>
+    </aside>
+
+    <!-- Center Chat Pane -->
+    <main class="chat-pane">
+      <header class="chat-header">
+        <div>
+          <div class="chat-title">Genie Ordering Assistant</div>
+          <div class="tiny muted" id="chat-subtitle">Calls the 8 MCP tools at <code>/mcp</code> · Always asks before placing</div>
+        </div>
+        <div class="row gap-8">
+          <span class="pill pill-ok">● MCP Live</span>
+          <button id="tts-toggle-btn" class="btn btn-ghost btn-sm" type="button" title="Toggle read-aloud responses">🔇 TTS</button>
+          <button id="clear-chat-btn" class="btn btn-ghost btn-sm" type="button">Clear</button>
+        </div>
+      </header>
+
+      <div id="chat-messages" class="chat-messages">
+        <div class="empty-chat">
+          <div class="empty-icon">✨</div>
+          <h2>What are you craving today?</h2>
+          <p class="muted">
+            Ask in English or Hinglish. Genie filters by your diet &amp; allergens in code,
+            shows every MCP tool call live, and always waits for your <strong>yes</strong> before ordering.
+          </p>
+        </div>
+      </div>
+
+      <div class="quick-chips" id="quick-chips">
+        <button class="chip" data-prompt="Order something spicy veg under ₹300 that arrives in 30 minutes">Spicy veg &lt;₹300</button>
+        <button class="chip" data-prompt="Teekha veg 500 ke andar mangao">Hinglish: Teekha veg</button>
+        <button class="chip" data-prompt="Make it two">Make it two</button>
+        <button class="chip" data-prompt="Swap for something less spicy">Swap milder</button>
+        <button class="chip" data-prompt="Order Chinese dinner under ₹400">Chinese dinner</button>
+        <button class="chip" data-prompt="Order me something nice">Ambiguous test</button>
+        <button class="chip" data-prompt="Track my order">Track order</button>
+      </div>
+
+      <form id="chat-form" class="chat-composer">
+        <button id="mic-btn" class="icon-btn mic-btn" type="button" title="Voice input (Web Speech API)">🎤</button>
+        <input id="chat-input" type="text" autocomplete="off" placeholder="e.g. Order spicy veg under ₹300, or 'haan confirm karo'…" />
+        <button id="send-btn" class="btn btn-primary" type="submit">Send</button>
+      </form>
+    </main>
+
+    <!-- Right Panel: Live Cart & Browse -->
+    <aside class="right-pane">
+      <div class="segmented" style="margin:14px 14px 0;">
+        <button id="right-tab-cart" class="seg-btn active" type="button">Live Cart</button>
+        <button id="right-tab-browse" class="seg-btn" type="button">Browse Menu</button>
+      </div>
+
+      <div id="cart-panel" class="panel-body">
+        <div id="cart-empty" class="empty-cart">
+          <div class="muted">Your cart is empty.</div>
+          <div class="tiny muted">Ask Genie or browse safe restaurants to add dishes.</div>
+        </div>
+        <div id="cart-filled" class="hidden stack gap-12">
+          <div class="row-between">
+            <div>
+              <strong id="cart-rest-name"></strong>
+              <div class="tiny muted" id="cart-eta"></div>
+            </div>
+            <button id="clear-cart-btn" class="link-btn danger" type="button">Clear</button>
+          </div>
+
+          <div id="cart-items" class="stack gap-8"></div>
+
+          <div class="totals-box">
+            <div class="row-between small"><span>Subtotal</span><span id="tot-sub">₹0</span></div>
+            <div class="row-between small"><span>Delivery fee</span><span id="tot-del">₹0</span></div>
+            <div class="row-between small"><span>GST (5%)</span><span id="tot-tax">₹0</span></div>
+            <div class="row-between total-row"><span>Payable total</span><span id="tot-grand">₹0</span></div>
+          </div>
+
+          <div id="budget-bar-wrap" class="hidden">
+            <div class="row-between tiny muted">
+              <span id="budget-label">Budget</span>
+              <span id="budget-pct"></span>
+            </div>
+            <div class="progress-track"><div id="budget-fill" class="progress-fill"></div></div>
+          </div>
+
+          <div id="cart-warnings" class="stack gap-6"></div>
+
+          <button id="preview-cart-btn" class="btn btn-primary btn-block" type="button">Preview Order</button>
+        </div>
+      </div>
+
+      <div id="browse-panel" class="panel-body hidden">
+        <form id="browse-form" class="row gap-6" style="margin-bottom:10px;">
+          <input id="browse-query" type="text" placeholder="Search dish or cuisine…" />
+          <button class="btn btn-soft btn-sm" type="submit">Go</button>
+        </form>
+        <div id="browse-results" class="stack gap-8"></div>
+      </div>
+    </aside>
+  </div>
+
+  <script src="/app.js"></script>
+</body>
+</html>

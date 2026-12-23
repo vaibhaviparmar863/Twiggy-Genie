@@ -1,0 +1,20 @@
+# Python
+__pycache__/
+*.pyc
+.venv/
+
+# Local DB & runtime artifacts
+db/twiggy.db
+db/twiggy.db-wal
+db/twiggy.db-shm
+*.log
+
+# Secrets
+.env
+.env.local
+
+# Downloaded / extracted dataset cache
+data/twiggy_genie_v1/
+
+# Node (if used later)
+node_modules/

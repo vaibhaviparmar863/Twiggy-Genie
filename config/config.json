@@ -1,0 +1,11 @@
+{
+  "delivery_fee": 25,
+  "tax_basis_points": 500,
+  "confirm_threshold": 2000,
+  "confirmation_ttl_seconds": 600,
+  "travel_speed_kmph": 18.0,
+  "eta_buffer_minutes": 5,
+  "max_cart_qty": 20,
+  "free_delivery_above": null,
+  "_note": "Single source of truth for money and thresholds. db/seed.py copies these into app_config, the MCP server reads them at boot, and guardrails/reference_guardrails.py loads this file. Change them here, not in three places."
+}
