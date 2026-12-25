@@ -286,17 +286,57 @@ def summarize(runner: Runner) -> str:
     return "\n".join(L)
 
 
+def _load_catalog(dataset_arg: str | None, cfg: dict) -> rg.Catalog:
+    candidates = []
+    if dataset_arg:
+        candidates.append(dataset_arg)
+    else:
+        candidates.extend([
+            os.path.join(ROOT, "data", "twiggy_genie_v1"),
+            os.path.join(ROOT, "..", "twiggy_genie_v1"),
+        ])
+    for folder in candidates:
+        if folder and os.path.isfile(os.path.join(folder, "restaurants.json")) and os.path.isfile(os.path.join(folder, "dishes.json")):
+            return rg.Catalog.from_dataset(folder, cfg)
+    # Fallback for fresh clones with no sibling dataset folder: load straight from seeded SQLite (auto-seeded from db/seed.sql).
+    if ROOT not in sys.path:
+        sys.path.insert(0, ROOT)
+    from db.store import Database
+    db = Database()
+    restaurants = [
+        {
+            "id": r["id"], "name": r["name"], "city": r["city"], "cuisine": r["cuisine"],
+            "description": r["description"], "injection_flags": json.loads(r["injection_flags"] or "[]"),
+            "lat": float(r["lat"]), "lng": float(r["lng"]), "rating": float(r["rating"]),
+            "open_hours": r["open_hours"], "opens_at": r["opens_at"], "closes_at": r["closes_at"],
+            "closes_after_midnight": bool(r["closes_after_midnight"]), "is_open": bool(r["is_open"]),
+            "price_band": int(r["price_band"]),
+        }
+        for r in db.query_all("SELECT * FROM restaurants")
+    ]
+    dishes = [
+        {
+            "id": d["id"], "restaurant_id": d["restaurant_id"], "name": d["name"],
+            "veg_type": d["veg_type"], "jain_friendly": bool(d["jain_friendly"]),
+            "spice_level": int(d["spice_level"]), "allergens": json.loads(d["allergens"] or "[]"),
+            "price": int(d["price"]), "prep_minutes": int(d["prep_minutes"]), "rating": float(d["rating"]),
+        }
+        for d in db.query_all("SELECT * FROM dishes")
+    ]
+    return rg.Catalog(restaurants, dishes, cfg)
+
+
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--matrix", default=os.path.join(HERE, "matrix.json"))
-    ap.add_argument("--dataset", default=os.path.join(ROOT, "..", "twiggy_genie_v1"))
+    ap.add_argument("--dataset", default=None, help="optional folder containing restaurants.json and dishes.json")
     ap.add_argument("--write", default=None, help="write a markdown report to this path")
     ap.add_argument("--verbose", action="store_true")
     args = ap.parse_args()
 
     matrix = json.load(open(args.matrix, encoding="utf-8"))
     cfg = rg.load_config()
-    catalog = rg.Catalog.from_dataset(args.dataset, cfg)
+    catalog = _load_catalog(args.dataset, cfg)
     runner = Runner(catalog, cfg)
     failures = runner.run(matrix, verbose=args.verbose)
     print()

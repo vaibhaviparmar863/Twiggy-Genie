@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import difflib
 import json
 import mimetypes
 import os
@@ -24,30 +25,93 @@ from api.auth import (
 )
 from api.errors import TwiggyError, error_envelope
 from api.service import TwiggyService
+from guardrails.reference_guardrails import check_dish, totals
 from mcp.server import TwiggyMCPServer
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 WEB_DIR = os.path.join(ROOT, "web")
 
-# Lightweight per-process chat session state (pending confirmation_id from preview_order).
+# Lightweight per-process chat session state: pending confirmation_id, preview,
+# and last parsed ordering constraints (Fix 3 memory).
 _SESSION_STATE_LOCK = threading.Lock()
 _PENDING_CONFIRM: dict[str, dict[str, Any]] = {}
 
 
-def _get_pending(user_id: str) -> tuple[str | None, dict[str, Any] | None]:
+def _get_session_state(user_id: str) -> tuple[str | None, dict[str, Any] | None, dict[str, Any] | None]:
     with _SESSION_STATE_LOCK:
         st = _PENDING_CONFIRM.get(user_id)
         if not st:
-            return None, None
-        return st.get("confirmation_id"), st.get("preview")
+            return None, None, None
+        return st.get("confirmation_id"), st.get("preview"), st.get("last_constraints")
 
 
-def _set_pending(user_id: str, confirmation_id: str | None, preview: dict[str, Any] | None = None) -> None:
+def _get_pending(user_id: str) -> tuple[str | None, dict[str, Any] | None]:
+    cid, prev, _ = _get_session_state(user_id)
+    return cid, prev
+
+
+def _set_pending(
+    user_id: str,
+    confirmation_id: str | None,
+    preview: dict[str, Any] | None = None,
+    last_constraints: dict[str, Any] | None = None,
+    keep_constraints: bool = False,
+) -> None:
     with _SESSION_STATE_LOCK:
-        if confirmation_id is None:
+        existing = _PENDING_CONFIRM.get(user_id) or {}
+        if keep_constraints and last_constraints is None:
+            last_constraints = existing.get("last_constraints")
+        if confirmation_id is None and last_constraints is None:
             _PENDING_CONFIRM.pop(user_id, None)
         else:
-            _PENDING_CONFIRM[user_id] = {"confirmation_id": confirmation_id, "preview": preview}
+            _PENDING_CONFIRM[user_id] = {
+                "confirmation_id": confirmation_id,
+                "preview": preview if confirmation_id else None,
+                "last_constraints": last_constraints,
+            }
+
+
+def _find_close_dishes(service: TwiggyService, user_row: dict[str, Any], keyword: str, limit: int = 3) -> list[dict[str, Any]]:
+    """Return 2-3 real safe open dishes in the caller's city closest to keyword."""
+    kw = (keyword or "").strip().lower()
+    if not kw:
+        return []
+    kw_tokens = {t.rstrip("s") if len(t) > 3 else t for t in re.split(r"[^a-z0-9]+", kw) if len(t) >= 2}
+    catalog = service.build_catalog()
+    profile = service.get_profile(user_row)
+    scored: list[tuple[float, str, dict[str, Any]]] = []
+    seen_names: set[str] = set()
+
+    for dish in catalog.dishes:
+        rest = catalog.restaurants.get(dish["restaurant_id"])
+        if not rest or not rest["is_open"] or (profile.city and rest["city"] != profile.city):
+            continue
+        if not check_dish(profile, dish, rest).allowed:
+            continue
+        dname_low = dish["name"].lower()
+        d_tokens = {t.rstrip("s") if len(t) > 3 else t for t in re.split(r"[^a-z0-9]+", dname_low) if len(t) >= 2}
+        overlap = len(kw_tokens & d_tokens)
+        ratio = difflib.SequenceMatcher(None, kw, dname_low).ratio()
+        score = overlap * 1.5 + ratio
+        if overlap > 0 or ratio >= 0.45:
+            scored.append((score, dname_low, {
+                "dish_id": dish["id"],
+                "name": dish["name"],
+                "restaurant_id": rest["id"],
+                "restaurant_name": rest["name"],
+                "total_estimate": totals(int(dish["price"]), catalog.config)["total"],
+            }))
+
+    scored.sort(key=lambda x: (-x[0], x[2]["total_estimate"], x[2]["dish_id"]))
+    out: list[dict[str, Any]] = []
+    for _sc, dlow, entry in scored:
+        if dlow in seen_names:
+            continue
+        seen_names.add(dlow)
+        out.append(entry)
+        if len(out) >= limit:
+            break
+    return out
 
 
 def _safe_int(val: str | None, default: int | None = None) -> int | None:
@@ -456,7 +520,8 @@ def make_handler(service: TwiggyService, mcp_server: TwiggyMCPServer, server_url
                 if path == "/api/orders":
                     user = self._auth()
                     conf_id = body.get("confirmation_id")
-                    res = service.place_order(user, conf_id)
+                    ack_total = body.get("acknowledged_total")
+                    res = service.place_order(user, conf_id, acknowledged_total=ack_total)
                     _set_pending(user["id"], None)
                     self._send_json(201, res)
                     return
@@ -504,7 +569,7 @@ def make_handler(service: TwiggyService, mcp_server: TwiggyMCPServer, server_url
                     service.save_chat_message(user["id"], "user", message)
 
                     pending_id = body.get("confirmation_id")
-                    stored_id, stored_preview = _get_pending(user["id"])
+                    stored_id, stored_preview, stored_constraints = _get_session_state(user["id"])
                     if pending_id is None:
                         pending_id = stored_id
 
@@ -517,8 +582,15 @@ def make_handler(service: TwiggyService, mcp_server: TwiggyMCPServer, server_url
 
                     def find_rest_by_name(qname: str) -> list[dict[str, Any]]:
                         rows = service.db.query_all(
-                            "SELECT id, name, city, cuisine, is_open FROM restaurants WHERE LOWER(name) LIKE ? ORDER BY (city = ?) DESC, id ASC LIMIT 5",
-                            (f"%{qname.lower()}%", user["city"]),
+                            """
+                            SELECT id, name, city, cuisine, is_open
+                            FROM restaurants
+                            WHERE LOWER(name) LIKE ?
+                              AND (LOWER(name) = ? OR is_open = 1)
+                            ORDER BY (LOWER(name) = ?) DESC, (city = ?) DESC, id ASC
+                            LIMIT 5
+                            """,
+                            (f"%{qname.lower()}%", qname.lower(), qname.lower(), user["city"]),
                         )
                         return [
                             {"id": r["id"], "name": r["name"], "city": r["city"], "cuisine": r["cuisine"], "is_open": bool(r["is_open"])}
@@ -533,11 +605,13 @@ def make_handler(service: TwiggyService, mcp_server: TwiggyMCPServer, server_url
                         clear_cart_fn=lambda: service.clear_cart(user),
                         list_orders_fn=lambda: service.list_orders(user, limit=10),
                         find_restaurant_by_name_fn=find_rest_by_name,
+                        find_close_dishes_fn=lambda kw: _find_close_dishes(service, user, kw, limit=3),
                         tools_schema=mcp_server.tools_list,
                     )
 
                     self._sse_headers()
                     latest_preview = None
+                    latest_chips: list[dict[str, str]] = []
                     final_meta: dict[str, Any] = {}
                     final_reply = ""
                     trace_meta: list[dict[str, Any]] = []
@@ -545,12 +619,15 @@ def make_handler(service: TwiggyService, mcp_server: TwiggyMCPServer, server_url
                         message,
                         pending_confirmation_id=pending_id,
                         pending_preview=stored_preview,
+                        last_constraints=stored_constraints,
                         history=history,
                     ):
                         etype = ev["event"]
                         edata = ev["data"]
                         if etype == "preview":
                             latest_preview = edata
+                        elif etype == "dish_chips":
+                            latest_chips = edata.get("chips") or []
                         elif etype == "tool_result":
                             trace_meta.append({
                                 "tool": edata["tool"],
@@ -563,7 +640,9 @@ def make_handler(service: TwiggyService, mcp_server: TwiggyMCPServer, server_url
                             final_meta = edata
                             final_reply = edata.get("reply", "")
                             new_cid = edata.get("pending_confirmation_id")
-                            _set_pending(user["id"], new_cid, latest_preview if new_cid else None)
+                            new_prev = edata.get("pending_preview") or (latest_preview if new_cid else None)
+                            new_constraints = edata.get("last_constraints")
+                            _set_pending(user["id"], new_cid, new_prev, last_constraints=new_constraints)
                         if not self._sse_write(etype, edata):
                             break
 
@@ -574,6 +653,7 @@ def make_handler(service: TwiggyService, mcp_server: TwiggyMCPServer, server_url
                         {
                             "trace": trace_meta,
                             "preview": latest_preview,
+                            "chips": latest_chips,
                             "engine": final_meta.get("engine"),
                             "latency_ms": final_meta.get("latency_ms"),
                             "tool_calls": final_meta.get("tool_calls"),

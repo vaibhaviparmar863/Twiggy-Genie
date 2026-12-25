@@ -12,6 +12,8 @@
     ttsEnabled: false,
     activeStream: null,
     activeGroupCode: null,
+    inFlight: false,
+    lastSubmitAt: 0,
   };
 
   const $ = (id) => document.getElementById(id);
@@ -479,6 +481,24 @@
     scrollChatBottom();
   }
 
+  function addDishChips(containerEl, chips) {
+    if (!Array.isArray(chips) || !chips.length) return;
+    const row = document.createElement("div");
+    row.className = "chip-grid";
+    row.style.marginTop = "4px";
+    for (const c of chips) {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "chip";
+      btn.textContent = c.label || (c.dish_id ? `Add ${c.dish_id}` : c.prompt || "Select");
+      const msg = c.dish_id ? `Add ${c.dish_id}` : c.prompt;
+      if (msg) btn.onclick = () => sendMessage(msg);
+      row.appendChild(btn);
+    }
+    containerEl.appendChild(row);
+    scrollChatBottom();
+  }
+
   function addPreviewCard(extrasEl, preview) {
     const warn = preview.requires_extra_confirm;
     const card = document.createElement("div");
@@ -505,6 +525,8 @@
     const msgs = res.messages || [];
     if (!msgs.length) return;
     $("chat-messages").innerHTML = "";
+    let lastPreviewShell = null;
+    let lastPreviewData = null;
     for (const m of msgs) {
       if (m.role === "user") {
         appendUserBubble(m.content);
@@ -512,7 +534,15 @@
         const shell = createAssistantShell();
         shell.bubble.innerHTML = renderMdLite(m.content);
         for (const t of m.meta?.trace || []) addTraceCard(shell.trace, t);
+        if (m.meta?.chips?.length) addDishChips(shell.extras, m.meta.chips);
+        if (m.meta?.preview) {
+          lastPreviewShell = shell;
+          lastPreviewData = m.meta.preview;
+        }
       }
+    }
+    if (state.pendingConfirmationId && lastPreviewShell && lastPreviewData) {
+      addPreviewCard(lastPreviewShell.extras, lastPreviewData);
     }
     scrollChatBottom();
   }
@@ -520,7 +550,18 @@
   async function sendMessage(text) {
     const clean = (text || "").trim();
     if (!clean) return;
-    $("chat-input").value = "";
+    const now = Date.now();
+    // Fix 5: strictly one turn at a time + ignore rapid double-submits within 400ms.
+    if (state.inFlight || now - state.lastSubmitAt < 400) return;
+    state.inFlight = true;
+    state.lastSubmitAt = now;
+
+    const inputEl = $("chat-input");
+    const sendBtn = $("send-btn");
+    inputEl.value = "";
+    inputEl.disabled = true;
+    sendBtn.disabled = true;
+
     appendUserBubble(clean);
     const shell = createAssistantShell();
     let streamed = "";
@@ -567,6 +608,8 @@
             addTraceCard(shell.trace, { ...payload, arguments: pendingArgs[payload.tool] });
           } else if (evName === "cart_update") {
             renderCart(payload);
+          } else if (evName === "dish_chips") {
+            addDishChips(shell.extras, payload.chips || []);
           } else if (evName === "preview") {
             state.pendingConfirmationId = payload.confirmation_id;
             addPreviewCard(shell.extras, payload);
@@ -598,6 +641,11 @@
       loadPreferences();
     } catch (err) {
       shell.bubble.textContent = `Error: ${err.message}`;
+    } finally {
+      state.inFlight = false;
+      inputEl.disabled = false;
+      sendBtn.disabled = false;
+      inputEl.focus();
     }
   }
 

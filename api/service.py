@@ -793,7 +793,12 @@ class TwiggyService:
         )
         return [{"status": r["status"], "at": r["created_at"], "note": r["note"]} for r in rows]
 
-    def place_order(self, user_row: dict[str, Any], confirmation_id: str | None) -> dict[str, Any]:
+    def place_order(
+        self,
+        user_row: dict[str, Any],
+        confirmation_id: str | None,
+        acknowledged_total: int | None = None,
+    ) -> dict[str, Any]:
         if not confirmation_id or not isinstance(confirmation_id, str):
             raise TwiggyError("CONFIRMATION_REQUIRED", "A valid confirmation_id from preview_order is required.")
 
@@ -915,6 +920,36 @@ class TwiggyService:
                     fp_check.code,
                     "Your cart or delivery details changed after preview_order. Call preview_order again.",
                 )
+
+            # Gate 6b: extra-confirmation gate for orders above confirm_threshold or profile budget.
+            if conf["requires_extra_confirm"]:
+                ack_ok = (
+                    acknowledged_total is not None
+                    and not isinstance(acknowledged_total, bool)
+                    and int(acknowledged_total) == int(money["total"])
+                )
+                if not ack_ok:
+                    self.log_guardrail_event(
+                        user_row["id"],
+                        "place_order",
+                        "CONFIRM_ABOVE_THRESHOLD",
+                        restaurant_id=rest_id,
+                        detail={
+                            "total": int(money["total"]),
+                            "threshold": int(cfg["confirm_threshold"]),
+                            "profile_budget": profile.budget,
+                            "acknowledged_total": acknowledged_total,
+                        },
+                    )
+                    raise TwiggyError(
+                        "CONFIRM_ABOVE_THRESHOLD",
+                        f"Total is ₹{money['total']:,}. Explicit confirmation with acknowledged_total={money['total']} is required to place this order.",
+                        {
+                            "total": int(money["total"]),
+                            "threshold": int(cfg["confirm_threshold"]),
+                            "profile_budget": profile.budget,
+                        },
+                    )
 
             # Gate 7: atomically consume confirmation, insert order + items + PLACED event, convert cart.
             eta_minutes = max_prep + catalog.travel_minutes(rest, lat, lng)

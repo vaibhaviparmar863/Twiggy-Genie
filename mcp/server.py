@@ -164,7 +164,11 @@ class TwiggyMCPServer:
             elif name == "preview_order":
                 result = self.service.preview_order(user_row)
             elif name == "place_order":
-                result = self.service.place_order(user_row, confirmation_id=args["confirmation_id"])
+                result = self.service.place_order(
+                    user_row,
+                    confirmation_id=args["confirmation_id"],
+                    acknowledged_total=args.get("acknowledged_total"),
+                )
                 order_id = result["order"]["order_id"]
             elif name == "track_order":
                 result = self.service.track_order(user_row, order_id=args.get("order_id"))

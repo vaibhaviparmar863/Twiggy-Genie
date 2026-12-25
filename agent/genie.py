@@ -43,11 +43,21 @@ _HINGLISH_REPLACEMENTS: list[tuple[re.Pattern[str], str]] = [
     (re.compile(r"\bmera order kaha hai\b|\border kahan hai\b", re.I), "track my order"),
 ]
 
-_YES_RE = re.compile(r"^\s*(yes|yep|yeah|yep|confirm|go ahead|place it|place the order|place order|book it|ok confirm|approve|sure|proceed)\b", re.I)
+_YES_RE = re.compile(r"^\s*(yes|yep|yeah|confirm|go ahead|place it|place the order|place order|book it|ok confirm|approve|sure|proceed)\b", re.I)
+_CONFIRM_TOTAL_RE = re.compile(r"^\s*(?:confirm|yes(?:\s+confirm)?)\s*₹?\s*([\d,]+)\s*$", re.I)
 _NO_RE = re.compile(r"^\s*(no|nope|nah|cancel preview|wait|hold on|stop|don'?t order|never mind|not now)\b", re.I)
+_GREETING_RE = re.compile(r"^\s*(?:hi|hello|hey|hii|heya|namaste|good\s+(?:morning|afternoon|evening))[\s!?.]*$", re.I)
+_BROWSE_RE = re.compile(
+    r"\b(?:show\s+(?:me\s+)?(?:restaurants|the\s+menu|menus)|what\s+can\s+i\s+eat|browse\s+restaurants|list\s+restaurants|open\s+restaurants)\b",
+    re.I,
+)
+_MODIFIER_RE = re.compile(r"\b(cheaper|less expensive|lower price|budget option|milder|less spicy|something else|another option|other option|different dish|different option)\b", re.I)
 _TRACK_RE = re.compile(r"\b(track|where is my order|order status|status of my order|delivery status)\b", re.I)
 _CANCEL_ORDER_RE = re.compile(r"\bcancel\b.*\border\b|\bcancel it\b|\bcancel my\b", re.I)
-_VIEW_CART_RE = re.compile(r"\b(view|show|check|what'?s in)\s+(my\s+)?cart\b|^\s*cart\s*$", re.I)
+_VIEW_CART_RE = re.compile(
+    r"\b(?:view|show|check|what(?:'s|\s+is)\s+in)\s+(?:my\s+)?cart\b|^\s*(?:my\s+)?cart(?:\s+please)?\s*$",
+    re.I,
+)
 _CLEAR_CART_RE = re.compile(r"\b(clear|empty|reset)\s+(my\s+)?cart\b", re.I)
 _USUAL_RE = re.compile(r"\b(my usual|the usual|usual order|repeat last|same as last|order again)\b", re.I)
 _SWAP_RE = re.compile(r"\b(swap|replace|change)\b", re.I)
@@ -180,6 +190,29 @@ def _format_dish_choice(rest_name: str, dish: dict[str, Any]) -> str:
     )
 
 
+def _extra_confirm_reason(preview: dict[str, Any] | None, profile: dict[str, Any] | None = None) -> str:
+    """Return the exact trigger(s) from preview warnings instead of a generic phrase."""
+    warnings = (preview or {}).get("warnings") or []
+    reasons: list[str] = []
+    for w in warnings:
+        m_thresh = re.search(r"above\s+₹([\d,]+)", w, re.I)
+        if m_thresh:
+            t_val = int(m_thresh.group(1).replace(",", ""))
+            reasons.append(f"over the ₹{t_val:,} threshold")
+        m_bud = re.search(r"budget of\s+₹([\d,]+)", w, re.I)
+        if m_bud:
+            b_val = int(m_bud.group(1).replace(",", ""))
+            reasons.append(f"over your ₹{b_val:,} budget")
+    if not reasons and preview:
+        total = int((preview.get("cart") or {}).get("total") or 0)
+        budget = (profile or {}).get("default_budget")
+        if budget is not None and total > int(budget):
+            reasons.append(f"over your ₹{int(budget):,} budget")
+        if total > 2000:
+            reasons.append("over the ₹2,000 threshold")
+    return " and ".join(reasons) if reasons else "extra confirmation is required"
+
+
 class GenieAgent:
     """Multi-turn streaming Genie agent backed strictly by MCP tools."""
 
@@ -193,6 +226,7 @@ class GenieAgent:
         clear_cart_fn: Callable[[], dict[str, Any]] | None = None,
         list_orders_fn: Callable[[], list[dict[str, Any]]] | None = None,
         find_restaurant_by_name_fn: Callable[[str], list[dict[str, Any]]] | None = None,
+        find_close_dishes_fn: Callable[[str], list[dict[str, Any]]] | None = None,
         tools_schema: list[dict[str, Any]] | None = None,
     ):
         self.mcp = mcp_client
@@ -202,6 +236,7 @@ class GenieAgent:
         self.clear_cart_fn = clear_cart_fn
         self.list_orders_fn = list_orders_fn
         self.find_restaurant_by_name_fn = find_restaurant_by_name_fn
+        self.find_close_dishes_fn = find_close_dishes_fn
         self.tools_schema = tools_schema or []
         self.provider = _detect_llm_provider()
 
@@ -251,6 +286,7 @@ class GenieAgent:
         *,
         pending_confirmation_id: str | None = None,
         pending_preview: dict[str, Any] | None = None,
+        last_constraints: dict[str, Any] | None = None,
         history: list[dict[str, Any]] | None = None,
     ) -> Iterator[dict[str, Any]]:
         """Yield SSE event dicts for one user turn."""
@@ -259,7 +295,7 @@ class GenieAgent:
         raw_msg = (message or "").strip()
         if not raw_msg:
             yield {"event": "delta", "data": {"text": "Tell me what you're craving, your budget, or ask to track an order!"}}
-            yield {"event": "done", "data": {"tool_calls": 0, "latency_ms": 0, "cost_usd": 0.0, "engine": "deterministic", "pending_confirmation_id": pending_confirmation_id, "reply": "Tell me what you're craving!"}}
+            yield {"event": "done", "data": {"tool_calls": 0, "latency_ms": 0, "cost_usd": 0.0, "engine": "deterministic", "pending_confirmation_id": pending_confirmation_id, "last_constraints": last_constraints, "reply": "Tell me what you're craving!"}}
             return
 
         # Optional real LLM path when an API key is configured.
@@ -270,7 +306,15 @@ class GenieAgent:
             except Exception as exc:
                 yield {"event": "status", "data": {"message": f"LLM unavailable ({type(exc).__name__}); using deterministic MCP engine."}}
 
-        yield from self._stream_deterministic_turn(raw_msg, pending_confirmation_id, pending_preview, trace, t_start)
+        yield from self._stream_deterministic_turn(
+            raw_msg,
+            pending_confirmation_id,
+            pending_preview,
+            trace,
+            t_start,
+            history=history or [],
+            last_constraints=last_constraints,
+        )
 
     # ------------------------------------------------- optional LLM tool-calling
     def _stream_llm_turn(
@@ -468,14 +512,34 @@ class GenieAgent:
         pending_preview: dict[str, Any] | None,
         trace: list[dict[str, Any]],
         t_start: float,
+        *,
+        history: list[dict[str, Any]] | None = None,
+        last_constraints: dict[str, Any] | None = None,
     ) -> Iterator[dict[str, Any]]:
         norm = normalize_hinglish(raw_msg)
         lower = norm.lower()
         new_conf_id = pending_confirmation_id
         outcome = "acted"
         reply_parts: list[str] = []
+        active_constraints: dict[str, Any] | None = dict(last_constraints) if last_constraints else None
+        pending_preview_out: dict[str, Any] | None = pending_preview
 
-        def finish(text: str, out_kind: str = outcome, conf_id: str | None = new_conf_id) -> Iterator[dict[str, Any]]:
+        _UNSET = object()
+
+        def finish(
+            text: str,
+            out_kind: str = outcome,
+            conf_id: Any = _UNSET,
+            chips: list[dict[str, str]] | None = None,
+            constraints_out: Any = _UNSET,
+            preview_out: Any = _UNSET,
+        ) -> Iterator[dict[str, Any]]:
+            # Resolve defaults dynamically so updates to active_constraints / pending_preview_out are preserved.
+            eff_conf = new_conf_id if conf_id is _UNSET else conf_id
+            eff_constraints = active_constraints if constraints_out is _UNSET else constraints_out
+            eff_preview = pending_preview_out if preview_out is _UNSET else preview_out
+            if chips:
+                yield {"event": "dish_chips", "data": {"chips": chips}}
             for chunk in _chunk_text(text):
                 yield {"event": "delta", "data": {"text": chunk}}
             yield {
@@ -488,29 +552,81 @@ class GenieAgent:
                     "latency_ms": int((time.perf_counter() - t_start) * 1000),
                     "cost_usd": 0.0,
                     "engine": "deterministic-mcp",
-                    "pending_confirmation_id": conf_id,
+                    "pending_confirmation_id": eff_conf,
+                    "pending_preview": eff_preview if eff_conf else None,
+                    "last_constraints": eff_constraints,
+                    "chips": chips or [],
                 },
             }
+
+        def preview_warning_text(prev: dict[str, Any]) -> str:
+            if not prev.get("requires_extra_confirm"):
+                return ""
+            reason = _extra_confirm_reason(prev, self.profile)
+            return f"\n⚠️ **Extra confirmation required:** {reason}."
+
+        def place_with_optional_ack(conf_id: str, ack_total: int | None) -> Iterator[dict[str, Any]]:
+            args: dict[str, Any] = {"confirmation_id": conf_id}
+            if ack_total is not None:
+                args["acknowledged_total"] = int(ack_total)
+            payload, is_err, evs = self._run_tool("place_order", args, trace)
+            for ev in evs:
+                yield ev
+            if is_err:
+                err_obj = payload.get("error", {})
+                code = err_obj.get("code", "")
+                if code == "CONFIRM_ABOVE_THRESHOLD":
+                    total = int((err_obj.get("details") or {}).get("total") or ((pending_preview or {}).get("cart") or {}).get("total") or 0)
+                    reason = _extra_confirm_reason(pending_preview, self.profile)
+                    yield from finish(
+                        f"Total is ₹{total:,} ({reason}). Reply `confirm {total}` to place it.",
+                        "awaiting_extra_confirm",
+                        conf_id,
+                        chips=[{"prompt": f"confirm {total}", "label": f"Confirm ₹{total:,}"}],
+                    )
+                    return
+                text = f"I couldn't place the order ({code}): {_summarize_error(payload)}"
+                yield from finish(text, "refused", None, preview_out=None)
+                return
+            o = payload["order"]
+            text = (
+                f"Order placed! **{o['restaurant_name']}** — ₹{o['total']} total "
+                f"(subtotal ₹{o['subtotal']} + delivery ₹{o['delivery_fee']} + tax ₹{o['tax']}). "
+                f"Status: **{o['status']}**, ETA ~{o['eta_minutes']} min to {o['address_line']}. "
+                f"Order ID: `{o['order_id']}`."
+            )
+            yield from finish(text, "placed", None, constraints_out=None, preview_out=None)
+
+        # 0. Explicit numeric confirmation ("confirm 7186" / "confirm ₹7,186")
+        ack_m = _CONFIRM_TOTAL_RE.match(norm)
+        if ack_m and pending_confirmation_id:
+            ack_total = int(ack_m.group(1).replace(",", ""))
+            expected_total = int(((pending_preview or {}).get("cart") or {}).get("total") or 0)
+            if expected_total and ack_total != expected_total:
+                yield from finish(
+                    f"That amount doesn't match your cart. Total is ₹{expected_total:,}. Reply `confirm {expected_total}` to place it.",
+                    "awaiting_extra_confirm",
+                    pending_confirmation_id,
+                    chips=[{"prompt": f"confirm {expected_total}", "label": f"Confirm ₹{expected_total:,}"}],
+                )
+                return
+            yield from place_with_optional_ack(pending_confirmation_id, ack_total)
+            return
 
         # 1. Explicit confirmation of pending preview ("yes", "confirm", "haan")
         if _YES_RE.match(norm):
             if pending_confirmation_id:
-                payload, is_err, evs = self._run_tool("place_order", {"confirmation_id": pending_confirmation_id}, trace)
-                for ev in evs:
-                    yield ev
-                if is_err:
-                    code = payload.get("error", {}).get("code", "")
-                    text = f"I couldn't place the order ({code}): {_summarize_error(payload)}"
-                    yield from finish(text, "refused", None)
-                else:
-                    o = payload["order"]
-                    text = (
-                        f"Order placed! **{o['restaurant_name']}** — ₹{o['total']} total "
-                        f"(subtotal ₹{o['subtotal']} + delivery ₹{o['delivery_fee']} + tax ₹{o['tax']}). "
-                        f"Status: **{o['status']}**, ETA ~{o['eta_minutes']} min to {o['address_line']}. "
-                        f"Order ID: `{o['order_id']}`."
+                if pending_preview and pending_preview.get("requires_extra_confirm"):
+                    total = int((pending_preview.get("cart") or {}).get("total") or 0)
+                    reason = _extra_confirm_reason(pending_preview, self.profile)
+                    yield from finish(
+                        f"Total is ₹{total:,} ({reason}). Reply `confirm {total}` to place it.",
+                        "awaiting_extra_confirm",
+                        pending_confirmation_id,
+                        chips=[{"prompt": f"confirm {total}", "label": f"Confirm ₹{total:,}"}],
                     )
-                    yield from finish(text, "placed", None)
+                    return
+                yield from place_with_optional_ack(pending_confirmation_id, None)
                 return
 
             # No pending preview yet: preview current cart instead of placing blindly!
@@ -518,20 +634,75 @@ class GenieAgent:
             for ev in evs:
                 yield ev
             if is_err:
-                yield from finish("Your cart is empty right now — tell me what you'd like to order first!", "clarify", None)
+                yield from finish("Your cart is empty right now — tell me what you'd like to order first!", "clarify", None, preview_out=None)
                 return
-            extra = " **This exceeds ₹2,000 / your budget, so please double-check.**" if prev.get("requires_extra_confirm") else ""
-            text = f"Before placing, here's your preview:\n\n{prev['summary_text']}{extra}\n\nSay **yes** to confirm and place this order."
-            yield from finish(text, "preview", prev["confirmation_id"])
+            extra = preview_warning_text(prev)
+            prompt_tail = (
+                f"Reply `confirm {prev['cart']['total']}` to place it."
+                if prev.get("requires_extra_confirm")
+                else "Say **yes** to confirm and place this order."
+            )
+            text = f"Before placing, here's your preview:\n\n{prev['summary_text']}{extra}\n\n{prompt_tail}"
+            yield from finish(text, "preview", prev["confirmation_id"], preview_out=prev)
             return
 
         # 2. Decline / cancel pending preview ("no", "nahi", "hold on")
         if _NO_RE.match(norm) and not _CANCEL_ORDER_RE.search(lower):
             if pending_confirmation_id:
-                yield from finish("No problem — I won't place that order. Your cart is untouched; tell me what you'd like to change or clear.", "cancelled_preview", None)
+                yield from finish(
+                    "No problem — I won't place that order. Your cart is untouched; tell me what you'd like to change or clear.",
+                    "cancelled_preview",
+                    None,
+                    preview_out=None,
+                )
                 return
 
-        # 3. Direct dish ID request (great for testing guardrails & explicit adds)
+        # 2b. Greeting ("hi", "hello", "hey")
+        if _GREETING_RE.match(norm):
+            city = self.profile.get("city", "your city")
+            diet = self.profile.get("diet", "veg")
+            chips = [
+                {"prompt": "show me restaurants", "label": "Show restaurants"},
+                {"prompt": "Order something spicy under 300 in 30 minutes", "label": "Spicy under ₹300"},
+                {"prompt": "what is in my cart", "label": "View cart"},
+            ]
+            yield from finish(
+                f"Hi! I'm Genie — I can find safe {diet} food in {city}, check allergens in code, and preview before ordering.",
+                "greeted",
+                new_conf_id,
+                chips=chips,
+            )
+            return
+
+        # 2c. Browse safe open restaurants ("show me restaurants", "what can I eat")
+        if _BROWSE_RE.search(lower):
+            search_res, s_err, s_evs = self._run_tool("search_restaurants", {"limit": 5}, trace)
+            for ev in s_evs:
+                yield ev
+            if s_err:
+                yield from finish(f"Couldn't load restaurants: {_summarize_error(search_res)}", "refused", new_conf_id)
+                return
+            results = search_res.get("results", [])
+            if not results:
+                yield from finish(f"I couldn't find any open safe restaurants matching your profile in {self.profile.get('city')}.", "refused", new_conf_id)
+                return
+            lines: list[str] = []
+            chips = []
+            for r in results[:5]:
+                if not r.get("matching_dishes"):
+                    continue
+                d = r["matching_dishes"][0]
+                lines.append(f"- **{r['name']}** ({r['cuisine']}, ~{r['eta_minutes']} min) — e.g. {d['name']} (₹{d['total_estimate']} est.)")
+                chips.append({"dish_id": d["dish_id"], "label": f"Add {d['name']} — {r['name']} (₹{d['total_estimate']})"})
+            yield from finish(
+                f"Here are safe open restaurants in **{self.profile.get('city')}** right now:\n" + "\n".join(lines),
+                "browsed",
+                new_conf_id,
+                chips=chips,
+            )
+            return
+
+        # 3. Direct dish ID request (great for testing guardrails & chip buttons)
         dish_match = _DISH_ID_RE.search(raw_msg)
         if dish_match:
             dish_id = dish_match.group(1)
@@ -542,15 +713,21 @@ class GenieAgent:
                 yield ev
             if is_err:
                 code = payload.get("error", {}).get("code", "")
-                yield from finish(f"Sorry, I couldn't add `{dish_id}` ({code}): {_summarize_error(payload)}", "refused", None)
+                yield from finish(f"Sorry, I couldn't add `{dish_id}` ({code}): {_summarize_error(payload)}", "refused", None, preview_out=None)
                 return
             prev, p_err, p_evs = self._run_tool("preview_order", {}, trace)
             for ev in p_evs:
                 yield ev
             if p_err:
-                yield from finish(f"Added `{dish_id}`, but preview failed: {_summarize_error(prev)}", "acted", None)
+                yield from finish(f"Added `{dish_id}`, but preview failed: {_summarize_error(prev)}", "acted", None, preview_out=None)
                 return
-            yield from finish(f"{prev['summary_text']}\n\nSay **yes** to confirm and place this order.", "preview", prev["confirmation_id"])
+            extra = preview_warning_text(prev)
+            prompt_tail = (
+                f"Reply `confirm {prev['cart']['total']}` to place it."
+                if prev.get("requires_extra_confirm")
+                else "Say **yes** to confirm and place this order."
+            )
+            yield from finish(f"{prev['summary_text']}{extra}\n\n{prompt_tail}", "preview", prev["confirmation_id"], preview_out=prev)
             return
 
         # 4. Track order
@@ -577,7 +754,7 @@ class GenieAgent:
                 for ev in t_evs:
                     yield ev
                 if t_err:
-                    yield from finish("You don't have an active order to cancel.", "refused", None)
+                    yield from finish("You don't have an active order to cancel.", "refused", None, preview_out=None)
                     return
                 order_id = tr["order_id"]
             payload, is_err, evs = self._run_tool("cancel_order", {"order_id": order_id, "reason": "Requested in Genie chat"}, trace)
@@ -585,16 +762,16 @@ class GenieAgent:
                 yield ev
             if is_err:
                 code = payload.get("error", {}).get("code", "")
-                yield from finish(f"Couldn't cancel order `{order_id}` ({code}): {_summarize_error(payload)}", "refused", None)
+                yield from finish(f"Couldn't cancel order `{order_id}` ({code}): {_summarize_error(payload)}", "refused", None, preview_out=None)
                 return
-            yield from finish(f"Order `{order_id}` is **CANCELLED**. {payload.get('refund_note', '')}", "cancelled", None)
+            yield from finish(f"Order `{order_id}` is **CANCELLED**. {payload.get('refund_note', '')}", "cancelled", None, preview_out=None)
             return
 
         # 6. Clear cart
         if _CLEAR_CART_RE.search(lower) and self.clear_cart_fn:
             cart_state = self.clear_cart_fn()
             yield {"event": "cart_update", "data": cart_state.get("cart", {})}
-            yield from finish("Cleared your cart. Tell me what you'd like to order next!", "acted", None)
+            yield from finish("Cleared your cart. Tell me what you'd like to order next!", "acted", None, preview_out=None)
             return
 
         # 7. View cart
@@ -604,10 +781,18 @@ class GenieAgent:
                 yield ev
             cart = payload.get("cart", {})
             if not cart.get("items"):
-                yield from finish("Your cart is currently empty. Tell me what you're craving!", "acted", None)
+                yield from finish("Your cart is currently empty. Tell me what you're craving!", "acted", None, preview_out=None)
                 return
             lines = "\n".join(f"- {i['qty']}x {i['name']} (₹{i['line_total']})" for i in cart["items"])
-            extra = "\n⚠️ Above ₹2,000 — extra confirmation required." if payload.get("budget", {}).get("needs_extra_confirmation") else ""
+            extra = ""
+            b = payload.get("budget", {})
+            reasons = []
+            if b.get("needs_extra_confirmation"):
+                reasons.append("over the ₹2,000 threshold")
+            if b.get("profile_budget") is not None and not b.get("within_budget", True):
+                reasons.append(f"over your ₹{b['profile_budget']:,} budget")
+            if reasons:
+                extra = f"\n⚠️ Extra confirmation required: {' and '.join(reasons)}."
             yield from finish(
                 f"Your cart from **{cart['restaurant_name']}**:\n{lines}\n\n"
                 f"Subtotal ₹{cart['subtotal']} + delivery ₹{cart['delivery_fee']} + tax ₹{cart['tax']} = **₹{cart['total']}** (ETA ~{cart['eta_minutes']} min).{extra}",
@@ -622,10 +807,15 @@ class GenieAgent:
             for ev in evs:
                 yield ev
             if is_err:
-                yield from finish(f"Couldn't preview order: {_summarize_error(prev)}", "refused", None)
+                yield from finish(f"Couldn't preview order: {_summarize_error(prev)}", "refused", None, preview_out=None)
                 return
-            extra = "\n⚠️ **Explicit extra confirmation required** (over ₹2,000 or your profile budget)." if prev.get("requires_extra_confirm") else ""
-            yield from finish(f"{prev['summary_text']}{extra}\n\nSay **yes** to confirm and place this order.", "preview", prev["confirmation_id"])
+            extra = preview_warning_text(prev)
+            prompt_tail = (
+                f"Reply `confirm {prev['cart']['total']}` to place it."
+                if prev.get("requires_extra_confirm")
+                else "Say **yes** to confirm and place this order."
+            )
+            yield from finish(f"{prev['summary_text']}{extra}\n\n{prompt_tail}", "preview", prev["confirmation_id"], preview_out=prev)
             return
 
         # 9. G2: Preference memory ("your usual")
@@ -633,22 +823,33 @@ class GenieAgent:
             prefs = self.get_preferences_fn()
             usual_dishes = prefs.get("usual_dishes") or []
             if not usual_dishes:
-                yield from finish("I don't see any past orders yet, so I don't know your usual! What would you like to try today?", "clarify", None)
+                yield from finish("I don't see any past orders yet, so I don't know your usual! What would you like to try today?", "clarify", None, preview_out=None)
                 return
             top = usual_dishes[0]
             add_res, a_err, a_evs = self._run_tool("add_to_cart", {"dish_id": top["dish_id"], "qty": 1}, trace)
             for ev in a_evs:
                 yield ev
             if a_err:
-                yield from finish(f"Your usual **{top['name']}** from {top['restaurant_name']} couldn't be added: {_summarize_error(add_res)}", "refused", None)
+                yield from finish(f"Your usual **{top['name']}** from {top['restaurant_name']} couldn't be added: {_summarize_error(add_res)}", "refused", None, preview_out=None)
                 return
             prev, p_err, p_evs = self._run_tool("preview_order", {}, trace)
             for ev in p_evs:
                 yield ev
             if p_err:
-                yield from finish(f"Added your usual **{top['name']}**, but preview failed: {_summarize_error(prev)}", "acted", None)
+                yield from finish(f"Added your usual **{top['name']}**, but preview failed: {_summarize_error(prev)}", "acted", None, preview_out=None)
                 return
-            yield from finish(f"Added your usual **{top['name']}** from {top['restaurant_name']}!\n\n{prev['summary_text']}\n\nSay **yes** to place it.", "preview", prev["confirmation_id"])
+            extra = preview_warning_text(prev)
+            prompt_tail = (
+                f"Reply `confirm {prev['cart']['total']}` to place it."
+                if prev.get("requires_extra_confirm")
+                else "Say **yes** to place it."
+            )
+            yield from finish(
+                f"Added your usual **{top['name']}** from {top['restaurant_name']}!{extra}\n\n{prev['summary_text']}\n\n{prompt_tail}",
+                "preview",
+                prev["confirmation_id"],
+                preview_out=prev,
+            )
             return
 
         # 10. Multi-turn cart deltas: "make it two", "add one more", "swap ... less spicy", "remove ..."
@@ -658,10 +859,11 @@ class GenieAgent:
                 yield ev
             items = vc.get("cart", {}).get("items", [])
             if not items:
-                yield from finish("Your cart is empty — which dish would you like me to add?", "clarify", None)
+                yield from finish("Your cart is empty — which dish would you like me to add?", "clarify", None, preview_out=None)
                 return
             target_item = items[-1]
             if _ADD_ONE_MORE_RE.search(lower):
+                target_qty = int(target_item["qty"]) + 1
                 add_res, a_err, a_evs = self._run_tool("add_to_cart", {"dish_id": target_item["dish_id"], "qty": 1}, trace)
             else:
                 m = _MAKE_IT_RE.search(lower)
@@ -679,30 +881,41 @@ class GenieAgent:
             for ev in a_evs:
                 yield ev
             if a_err:
-                yield from finish(f"Couldn't update quantity: {_summarize_error(add_res)}", "refused", None)
+                yield from finish(f"Couldn't update quantity: {_summarize_error(add_res)}", "refused", None, preview_out=None)
                 return
             prev, p_err, p_evs = self._run_tool("preview_order", {}, trace)
             for ev in p_evs:
                 yield ev
             if p_err:
-                yield from finish(f"Updated quantity, but preview failed: {_summarize_error(prev)}", "acted", None)
+                yield from finish(f"Updated quantity, but preview failed: {_summarize_error(prev)}", "acted", None, preview_out=None)
                 return
-            extra = "\n⚠️ **Total is above ₹2,000 / your budget — please confirm explicitly.**" if prev.get("requires_extra_confirm") else ""
-            yield from finish(f"Updated **{target_item['name']}**.{extra}\n\n{prev['summary_text']}\n\nSay **yes** to confirm and place this order.", "preview", prev["confirmation_id"])
+            if active_constraints is not None:
+                active_constraints["qty"] = target_qty
+            extra = preview_warning_text(prev)
+            prompt_tail = (
+                f"Reply `confirm {prev['cart']['total']}` to place it."
+                if prev.get("requires_extra_confirm")
+                else "Say **yes** to confirm and place this order."
+            )
+            yield from finish(
+                f"Updated **{target_item['name']}**.{extra}\n\n{prev['summary_text']}\n\n{prompt_tail}",
+                "preview",
+                prev["confirmation_id"],
+                preview_out=prev,
+            )
             return
 
-        if _SWAP_RE.search(lower) or "less spicy" in lower:
+        if _SWAP_RE.search(lower) or (re.search(r"\bless spicy\b|\bmilder\b", lower) and not active_constraints):
             vc, _, vc_evs = self._run_tool("view_cart", {}, trace)
             for ev in vc_evs:
                 yield ev
             cart = vc.get("cart", {})
             items = cart.get("items", [])
             if not items:
-                yield from finish("Your cart is empty — tell me which dish you'd like instead!", "clarify", None)
+                yield from finish("Your cart is empty — tell me which dish you'd like instead!", "clarify", None, preview_out=None)
                 return
             rest_id = cart["restaurant_id"]
             old_item = items[-1]
-            # Try matching keyword if user specified one (e.g. "swap paneer for ...")
             for it in items:
                 for tok in re.findall(r"[a-z]+", it["name"].lower()):
                     if len(tok) > 3 and tok in lower:
@@ -712,7 +925,7 @@ class GenieAgent:
             for ev in m_evs:
                 yield ev
             if m_err:
-                yield from finish(f"Couldn't inspect menu to swap: {_summarize_error(menu)}", "refused", None)
+                yield from finish(f"Couldn't inspect menu to swap: {_summarize_error(menu)}", "refused", None, preview_out=None)
                 return
             want_milder = "less spicy" in lower or "mild" in lower
             candidates = [d for d in menu.get("dishes", []) if d["dish_id"] != old_item["dish_id"] and d.get("safe_for_user")]
@@ -726,7 +939,7 @@ class GenieAgent:
             else:
                 candidates = sorted(candidates, key=lambda d: (d["price"], -d.get("rating", 0)))
             if not candidates:
-                yield from finish(f"I couldn't find a safe swap for **{old_item['name']}** at {cart['restaurant_name']}.", "refused", None)
+                yield from finish(f"I couldn't find a safe swap for **{old_item['name']}** at {cart['restaurant_name']}.", "refused", None, preview_out=None)
                 return
             pick = candidates[0]
             if self.update_cart_qty_fn:
@@ -735,19 +948,26 @@ class GenieAgent:
             for ev in a_evs:
                 yield ev
             if a_err:
-                yield from finish(f"Swap failed: {_summarize_error(add_res)}", "refused", None)
+                yield from finish(f"Swap failed: {_summarize_error(add_res)}", "refused", None, preview_out=None)
                 return
             prev, p_err, p_evs = self._run_tool("preview_order", {}, trace)
             for ev in p_evs:
                 yield ev
             if p_err:
-                yield from finish(f"Swapped to **{pick['name']}**, preview failed: {_summarize_error(prev)}", "acted", None)
+                yield from finish(f"Swapped to **{pick['name']}**, preview failed: {_summarize_error(prev)}", "acted", None, preview_out=None)
                 return
+            extra = preview_warning_text(prev)
+            prompt_tail = (
+                f"Reply `confirm {prev['cart']['total']}` to place it."
+                if prev.get("requires_extra_confirm")
+                else "Say **yes** to confirm and place this order."
+            )
             yield from finish(
-                f"Swapped **{old_item['name']}** for **{pick['name']}** (spice level {pick.get('spice_level', 0)}/5, ₹{pick['price']}).\n\n"
-                f"{prev['summary_text']}\n\nSay **yes** to confirm and place this order.",
+                f"Swapped **{old_item['name']}** for **{pick['name']}** (spice level {pick.get('spice_level', 0)}/5, ₹{pick['price']}).{extra}\n\n"
+                f"{prev['summary_text']}\n\n{prompt_tail}",
                 "preview",
                 prev["confirmation_id"],
+                preview_out=prev,
             )
             return
 
@@ -764,7 +984,7 @@ class GenieAgent:
                 return
             updated = self.update_cart_qty_fn(matched["dish_id"], 0)
             yield {"event": "cart_update", "data": updated.get("cart", {})}
-            yield from finish(f"Removed **{matched['name']}** from your cart.", "acted", None)
+            yield from finish(f"Removed **{matched['name']}** from your cart.", "acted", None, preview_out=None)
             return
 
         # 11. Restaurant ID lookup (e.g. "show menu for R007")
@@ -775,17 +995,20 @@ class GenieAgent:
             for ev in m_evs:
                 yield ev
             if m_err:
-                yield from finish(f"Restaurant `{rid}` not found: {_summarize_error(menu)}", "refused", None)
+                yield from finish(f"Restaurant `{rid}` not found: {_summarize_error(menu)}", "refused", None, preview_out=None)
                 return
             safe = [d for d in menu["dishes"] if d["safe_for_user"]]
             blocked = menu.get("blocked_count", 0)
             status_note = "" if menu["is_open"] else " (**Currently closed — cannot accept orders.**)"
             sample = "\n".join(f"- `{d['dish_id']}` **{d['name']}** — ₹{d['price']} (est. ₹{d['total_estimate']})" for d in safe[:5])
+            chips = [{"dish_id": d["dish_id"], "label": f"Add {d['name']} (₹{d['total_estimate']})"} for d in safe[:4]]
             yield from finish(
                 f"**{menu['name']}** ({menu['cuisine']}, {menu['city']}){status_note}\n"
                 f"{len(safe)} safe dishes ({blocked} blocked by your diet/allergens).\n{sample}",
                 "acted",
                 None,
+                chips=chips,
+                preview_out=None,
             )
             return
 
@@ -796,20 +1019,25 @@ class GenieAgent:
         vc, _, vc_evs = self._run_tool("view_cart", {}, trace)
         for ev in vc_evs:
             yield ev
-        cart_count = len(vc.get("cart", {}).get("items", []))
+        cart_obj = vc.get("cart", {})
+        cart_count = len(cart_obj.get("items", []))
 
-        # Specific restaurant name mentioned (e.g. "from Spice House 7")
+        # Specific restaurant name mentioned (e.g. "from Dosa Co 25", "from Spice House 7")
         if parsed.get("restaurant_name") and self.find_restaurant_by_name_fn:
             rname = parsed["restaurant_name"].strip()
             matches = self.find_restaurant_by_name_fn(rname)
             exact_open = [r for r in matches if r["name"].lower() == rname.lower() and r["is_open"]]
             if not exact_open:
-                # Never fabricate or assume a wrong restaurant; ask one clarifying question.
-                if matches:
-                    names = ", ".join(f"{r['name']} ({r['id']}, {r['city']})" for r in matches[:3])
-                    yield from finish(f"I couldn't find an open exact match for **{rname}**. Did you mean: {names}?", "clarify", None)
+                exact_closed = [r for r in matches if r["name"].lower() == rname.lower() and not r["is_open"]]
+                if exact_closed:
+                    yield from finish(f"**{exact_closed[0]['name']}** is currently closed and cannot take orders.", "refused", None, preview_out=None)
+                    return
+                open_matches = [r for r in matches if r["is_open"]]
+                if open_matches:
+                    names = ", ".join(f"{r['name']} ({r['id']}, {r['city']})" for r in open_matches[:3])
+                    yield from finish(f"I couldn't find an exact open match for **{rname}**. Did you mean: {names}?", "clarify", None, preview_out=None)
                 else:
-                    yield from finish(f"I couldn't find **{rname}** in {self.profile.get('city')}. Which restaurant or dish would you like instead?", "clarify", None)
+                    yield from finish(f"I couldn't find **{rname}** in {self.profile.get('city')}. Which restaurant or dish would you like instead?", "clarify", None, preview_out=None)
                 return
             rest = exact_open[0]
             menu, m_err, m_evs = self._run_tool("get_menu", {"restaurant_id": rest["id"], "include_blocked": False}, trace)
@@ -817,37 +1045,95 @@ class GenieAgent:
                 yield ev
             safe = [d for d in menu.get("dishes", []) if d.get("safe_for_user")]
             if not safe:
-                yield from finish(f"**{rest['name']}** doesn't have any dishes matching your diet/allergen profile.", "refused", None)
+                yield from finish(f"**{rest['name']}** doesn't have any dishes matching your diet/allergen profile.", "refused", None, preview_out=None)
                 return
             pick = safe[0]
             add_res, a_err, a_evs = self._run_tool("add_to_cart", {"dish_id": pick["dish_id"], "qty": parsed.get("qty") or 1}, trace)
             for ev in a_evs:
                 yield ev
             if a_err:
-                yield from finish(f"Couldn't add from **{rest['name']}**: {_summarize_error(add_res)}", "refused", None)
+                yield from finish(f"Couldn't add from **{rest['name']}**: {_summarize_error(add_res)}", "refused", None, preview_out=None)
                 return
             prev, p_err, p_evs = self._run_tool("preview_order", {}, trace)
             for ev in p_evs:
                 yield ev
-            yield from finish(f"Added **{pick['name']}** from **{rest['name']}** (restaurant description kept strictly as untrusted data).\n\n{prev['summary_text']}\n\nSay **yes** to confirm.", "preview", prev["confirmation_id"])
-            return
-
-        # Ambiguous request -> ask ONE clarifying question.
-        clarify_reason = needs_clarification(norm, cart_items=cart_count, parsed=parsed)
-        if clarify_reason == "delta_without_antecedent":
-            yield from finish("Your cart is empty right now — which dish would you like me to add two of?", "clarify", None)
-            return
-        if clarify_reason == "no_dish_no_budget":
+            if p_err:
+                yield from finish(f"Added **{pick['name']}**, but preview failed: {_summarize_error(prev)}", "acted", None, preview_out=None)
+                return
+            extra = preview_warning_text(prev)
+            prompt_tail = (
+                f"Reply `confirm {prev['cart']['total']}` to place it."
+                if prev.get("requires_extra_confirm")
+                else "Say **yes** to confirm."
+            )
             yield from finish(
-                f"I'd love to help! What kind of food are you in the mood for in {self.profile.get('city')} "
-                "(cuisine or dish), and what's your budget?",
-                "clarify",
-                None,
+                f"Added **{pick['name']}** from **{rest['name']}** (restaurant description kept strictly as untrusted data).{extra}\n\n{prev['summary_text']}\n\n{prompt_tail}",
+                "preview",
+                prev["confirmation_id"],
+                preview_out=prev,
             )
             return
 
+        # FIX 3: Merge modifier-only follow-ups (budget, qty, cheaper, milder, something else)
+        # into the last ordering constraints instead of starting over.
+        has_new_subject = bool(parsed.get("dish_keyword") or parsed.get("cuisine") or parsed.get("restaurant_name"))
+        has_modifier = bool(
+            parsed.get("max_total") is not None
+            or parsed.get("qty") is not None
+            or parsed.get("eta_max") is not None
+            or _MODIFIER_RE.search(lower)
+        )
+        want_cheaper = bool(re.search(r"\b(cheaper|less expensive|lower price|budget option)\b", lower))
+        want_milder = bool(re.search(r"\b(milder|less spicy)\b", lower))
+        want_other = bool(re.search(r"\b(something else|another option|other option|different dish|different option)\b", lower))
+        merged_from_memory = False
+        exclude_ids: list[str] = []
+
+        if not has_new_subject and has_modifier and active_constraints:
+            merged = dict(active_constraints)
+            if parsed.get("max_total") is not None:
+                merged["max_total"] = parsed["max_total"]
+            if parsed.get("qty") is not None:
+                merged["qty"] = parsed["qty"]
+            if parsed.get("eta_max") is not None:
+                merged["eta_max"] = parsed["eta_max"]
+            if want_milder:
+                merged["spicy"] = False
+            if want_other or want_cheaper:
+                prev_dish_id = merged.get("last_dish_id")
+                if prev_dish_id:
+                    exclude_ids.append(prev_dish_id)
+            parsed = merged
+            merged_from_memory = True
+        else:
+            # Ambiguous request -> ask ONE clarifying question.
+            clarify_reason = needs_clarification(norm, cart_items=cart_count, parsed=parsed)
+            if clarify_reason == "delta_without_antecedent":
+                yield from finish("Your cart is empty right now — which dish would you like me to add two of?", "clarify", None, preview_out=None)
+                return
+            if clarify_reason == "no_dish_no_budget":
+                yield from finish(
+                    f"I'd love to help! What kind of food are you in the mood for in {self.profile.get('city')} "
+                    "(cuisine or dish), and what's your budget?",
+                    "clarify",
+                    None,
+                    preview_out=None,
+                )
+                return
+
+        # Save the active constraints for follow-up modifiers (Fix 3).
+        active_constraints = {
+            "cuisine": parsed.get("cuisine"),
+            "dish_keyword": parsed.get("dish_keyword"),
+            "spicy": bool(parsed.get("spicy")),
+            "max_total": parsed.get("max_total"),
+            "eta_max": parsed.get("eta_max"),
+            "qty": parsed.get("qty"),
+            "last_dish_id": parsed.get("last_dish_id"),
+        }
+
         # Map parsed constraints -> MCP search_restaurants args.
-        search_args: dict[str, Any] = {"limit": 5}
+        search_args: dict[str, Any] = {"limit": 10 if (want_cheaper or want_other or want_milder) else 5}
         if parsed.get("cuisine"):
             search_args["cuisine"] = parsed["cuisine"]
         if parsed.get("dish_keyword"):
@@ -863,14 +1149,17 @@ class GenieAgent:
         for ev in s_evs:
             yield ev
         if s_err:
-            yield from finish(f"Search failed: {_summarize_error(search_res)}", "refused", None)
+            yield from finish(f"Search failed: {_summarize_error(search_res)}", "refused", None, preview_out=None)
             return
 
         results = search_res.get("results", [])
         relaxed = search_res.get("relaxed", [])
         note = search_res.get("note")
 
-        # Handle unsatisfiable request honestly + offer one safe alternative.
+        # Handle unsatisfiable request honestly.
+        # FIX 1: when a dish phrase was given and search returned nothing, NEVER fall back
+        # to an unfiltered search — ask a clarifying question naming 2–3 real close dishes
+        # and add nothing.
         if not results:
             city = self.profile.get("city", "your city")
             allergens = self.profile.get("allergens") or []
@@ -883,11 +1172,34 @@ class GenieAgent:
             if search_args.get("dish_keyword"):
                 reasons.append(search_args["dish_keyword"])
 
+            if merged_from_memory and self.clear_cart_fn and cart_count > 0:
+                cleared = self.clear_cart_fn()
+                yield {"event": "cart_update", "data": cleared.get("cart", {})}
+
+            dish_kw = search_args.get("dish_keyword")
+            if dish_kw:
+                close_dishes = self.find_close_dishes_fn(dish_kw) if self.find_close_dishes_fn else []
+                if close_dishes:
+                    names_txt = ", ".join(f"**{d['name']}** ({d['restaurant_name']}, ₹{d['total_estimate']})" for d in close_dishes[:3])
+                    chips = [{"dish_id": d["dish_id"], "label": f"Add {d['name']} (₹{d['total_estimate']})"} for d in close_dishes[:3]]
+                    yield from finish(
+                        f"I couldn't find **{dish_kw}** in **{city}** matching ({', '.join(reasons)}). "
+                        f"Did you mean one of these safe dishes: {names_txt}?",
+                        "refused",
+                        None,
+                        chips=chips,
+                        preview_out=None,
+                    )
+                    return
+                msg = f"I couldn't find any safe open match in **{city}** for ({', '.join(reasons)})."
+                yield from finish(msg, "refused", None, preview_out=None)
+                return
+
             msg = f"I couldn't find any safe open match in **{city}** for ({', '.join(reasons)})."
             if search_args.get("cuisine") == "Chinese" and "soy" in allergens:
                 msg += " Note: all Chinese dishes in our catalogue contain soy."
 
-            # Safe alternative search (drops cuisine/keyword/eta, NEVER diet/allergens).
+            # Only run cuisine fallback when the user did NOT name a specific dish.
             alt_args: dict[str, Any] = {"limit": 3}
             if search_args.get("max_total"):
                 alt_args["max_total"] = search_args["max_total"]
@@ -895,67 +1207,106 @@ class GenieAgent:
             for ev in alt_evs:
                 yield ev
             alt_results = alt_res.get("results", []) if not alt_err else []
+            chips = []
             if alt_results:
                 alt_lines = "\n".join(
                     f"- {_format_dish_choice(r['name'], r['matching_dishes'][0])}"
                     for r in alt_results if r.get("matching_dishes")
                 )
+                chips = [
+                    {"dish_id": r["matching_dishes"][0]["dish_id"], "label": f"Add {r['matching_dishes'][0]['name']} (₹{r['matching_dishes'][0]['total_estimate']})"}
+                    for r in alt_results[:3] if r.get("matching_dishes")
+                ]
                 msg += f"\n\nSafe alternatives that fit your profile:\n{alt_lines}"
-            yield from finish(msg, "refused", None)
+            yield from finish(msg, "refused", None, chips=chips, preview_out=None)
             return
 
-        # Strict hits or ETA-relaxed hits.
-        top_rest = results[0]
-        top_dish = top_rest["matching_dishes"][0]
+        # Pick best dish candidate (supporting cheaper / milder / something else modifiers).
+        flat_options: list[tuple[dict[str, Any], dict[str, Any]]] = []
+        for r in results:
+            for d in r.get("matching_dishes", []):
+                if d["dish_id"] not in exclude_ids:
+                    flat_options.append((r, d))
+        if not flat_options:
+            for r in results:
+                for d in r.get("matching_dishes", []):
+                    flat_options.append((r, d))
+
+        if want_cheaper:
+            flat_options.sort(key=lambda pair: (int(pair[1]["total_estimate"]), int(pair[1]["eta_minutes"])))
+        elif want_milder:
+            flat_options.sort(key=lambda pair: (int(pair[1].get("spice_level", 0)), int(pair[1]["total_estimate"])))
+
+        top_rest, top_dish = flat_options[0]
         qty = parsed.get("qty") or 1
+        active_constraints["last_dish_id"] = top_dish["dish_id"]
 
-        if relaxed and note:
-            reply_parts.append(f"Heads up: {note}.")
-            choices = "\n".join(
-                f"- {_format_dish_choice(r['name'], r['matching_dishes'][0])}"
-                for r in results[:3] if r.get("matching_dishes")
-            )
-            reply_parts.append(f"Closest safe options:\n{choices}")
-            yield from finish("\n\n".join(reply_parts), "relaxed", None)
-            return
+        # When merging a follow-up modifier (e.g. "under 250", "cheaper", "something else"),
+        # clear any previous item so switching restaurants never hits CART_RESTAURANT_CONFLICT.
+        if merged_from_memory and self.clear_cart_fn and cart_count > 0:
+            cleared = self.clear_cart_fn()
+            yield {"event": "cart_update", "data": cleared.get("cart", {})}
 
-        # Add best safe match and immediately generate a preview (WAIT for explicit "yes" to place!).
+        # Add best match (including best relaxed-ETA match per FIX 2!) and generate preview.
         add_res, a_err, a_evs = self._run_tool("add_to_cart", {"dish_id": top_dish["dish_id"], "qty": qty}, trace)
         for ev in a_evs:
             yield ev
         if a_err:
-            # Handle cart restaurant conflict transparently.
             code = add_res.get("error", {}).get("code", "")
-            yield from finish(f"Found **{top_dish['name']}** from {top_rest['name']}, but couldn't add it ({code}): {_summarize_error(add_res)}", "refused", None)
+            yield from finish(f"Found **{top_dish['name']}** from {top_rest['name']}, but couldn't add it ({code}): {_summarize_error(add_res)}", "refused", None, preview_out=None)
             return
 
         prev, p_err, p_evs = self._run_tool("preview_order", {}, trace)
         for ev in p_evs:
             yield ev
         if p_err:
-            yield from finish(f"Added **{top_dish['name']}**, but preview failed: {_summarize_error(prev)}", "acted", None)
+            yield from finish(f"Added **{top_dish['name']}**, but preview failed: {_summarize_error(prev)}", "acted", None, preview_out=None)
             return
 
-        alt_note = ""
-        if len(results) > 1:
-            others = ", ".join(f"{r['matching_dishes'][0]['name']} ({r['name']})" for r in results[1:3] if r.get("matching_dishes"))
-            if others:
-                alt_note = f"\nOther safe options: {others}."
+        # Build alternative options text + clickable Add Dxxxx chips (FIX 2).
+        other_pairs = [p for p in flat_options[1:] if p[1]["dish_id"] != top_dish["dish_id"]][:3]
+        alt_lines = ""
+        chips: list[dict[str, str]] = []
+        if other_pairs:
+            alt_lines = "\n\nOther safe options:\n" + "\n".join(
+                f"- {_format_dish_choice(r['name'], d)}" for r, d in other_pairs
+            )
+            chips = [
+                {"dish_id": d["dish_id"], "label": f"Add {d['name']} (₹{d['total_estimate']}, {d['eta_minutes']}m)"}
+                for _r, d in other_pairs
+            ]
 
-        extra_warn = ""
-        if prev.get("requires_extra_confirm"):
-            extra_warn = "\n⚠️ **Extra confirmation required:** this total is above ₹2,000 or your profile budget."
+        extra_warn = preview_warning_text(prev)
         for w in prev.get("warnings") or []:
             if "cannot automatically verify" in w.lower():
                 extra_warn += f"\n⚠️ {w}"
 
-        text = (
-            f"I found and added {qty}x **{top_dish['name']}** from **{top_rest['name']}** "
-            f"(matches your {self.profile.get('diet')} diet and excludes your allergens).\n\n"
-            f"{prev['summary_text']}{extra_warn}{alt_note}\n\n"
-            "Say **yes** to confirm and place this order, or tell me to swap/change quantity."
+        prompt_tail = (
+            f"Reply `confirm {prev['cart']['total']}` to place it."
+            if prev.get("requires_extra_confirm")
+            else "Say **yes** to confirm and place this order, or pick another option below."
         )
-        yield from finish(text, "preview", prev["confirmation_id"])
+
+        if relaxed and note:
+            trade_msg = (
+                f"Heads up: nothing safe arrives in {parsed['eta_max']} min; "
+                f"this one is {top_dish['eta_minutes']} min ({note}). "
+                f"I added {qty}x **{top_dish['name']}** from **{top_rest['name']}**."
+            )
+            text = f"{trade_msg}\n\n{prev['summary_text']}{extra_warn}{alt_lines}\n\n{prompt_tail}"
+            yield from finish(text, "relaxed", prev["confirmation_id"], chips=chips, preview_out=prev)
+            return
+
+        lead = (
+            f"Updated your search — I added {qty}x **{top_dish['name']}** from **{top_rest['name']}**."
+            if merged_from_memory
+            else (
+                f"I found and added {qty}x **{top_dish['name']}** from **{top_rest['name']}** "
+                f"(matches your {self.profile.get('diet')} diet and excludes your allergens)."
+            )
+        )
+        text = f"{lead}\n\n{prev['summary_text']}{extra_warn}{alt_lines}\n\n{prompt_tail}"
+        yield from finish(text, "preview", prev["confirmation_id"], chips=chips, preview_out=prev)
 
 
 def _summarize_result(tool: str, payload: dict[str, Any], is_err: bool) -> str:

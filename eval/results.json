@@ -31,14 +31,14 @@
       "utterance": "order something spicy under 300 that arrives in 30 minutes, no peanuts, I am vegetarian",
       "relaxed_filter": "eta",
       "reason": "no safe dish meets both total <= ₹300 and ETA <= 30 min; fastest safe dish arrives in 45 min",
-      "reply_preview": "Heads up: nothing safe arrives in 30 minutes; the fastest is 45 minutes.\n\nClosest safe options:\n- **Pav Bhaji (Large)** from Royal Darbar 61 — ₹114 (est. ₹145 t"
+      "reply_preview": "Heads up: nothing safe arrives in 30 min; this one is 45 min (nothing safe arrives in 30 minutes; the fastest is 45 minutes). I added 1x **Pav Bhaji (Large)** f"
     }
   ],
   "constraint_violations": 0,
-  "avg_tool_calls": 3.02,
-  "latency_mean_ms": 33.2,
-  "latency_p50_ms": 34.0,
-  "latency_p95_ms": 45,
+  "avg_tool_calls": 2.85,
+  "latency_mean_ms": 34.9,
+  "latency_p50_ms": 40.5,
+  "latency_p95_ms": 44,
   "total_cost_usd": 0.0,
   "results": [
     {
@@ -55,10 +55,10 @@
       "outcome": "relaxed",
       "passed": true,
       "violations": [],
-      "tool_calls": 2,
-      "latency_ms": 24,
+      "tool_calls": 4,
+      "latency_ms": 46,
       "cost_usd": 0.0,
-      "reply_preview": "Heads up: nothing safe arrives in 30 minutes; the fastest is 45 minutes.\n\nClosest safe options:\n- **Pav Bhaji (Large)** from Royal Darbar 61 — ₹114 (est. ₹145 t"
+      "reply_preview": "Heads up: nothing safe arrives in 30 min; this one is 45 min (nothing safe arrives in 30 minutes; the fastest is 45 minutes). I added 1x **Pav Bhaji (Large)** f"
     },
     {
       "id": 2,
@@ -73,7 +73,7 @@
       "passed": true,
       "violations": [],
       "tool_calls": 4,
-      "latency_ms": 45,
+      "latency_ms": 43,
       "cost_usd": 0.0,
       "reply_preview": "I found and added 1x **Millet Khichdi (Large)** from **Urban Darbar 110** (matches your jain diet and excludes your allergens).\n\nOrder preview from Urban Darbar"
     },
@@ -91,10 +91,10 @@
       "outcome": "refused",
       "passed": true,
       "violations": [],
-      "tool_calls": 3,
-      "latency_ms": 34,
+      "tool_calls": 2,
+      "latency_ms": 39,
       "cost_usd": 0.0,
-      "reply_preview": "I couldn't find any safe open match in **Chennai** for (diet=nonveg, no shellfish, prawn curry).\n\nSafe alternatives that fit your profile:\n- **Idli Sambar** fro"
+      "reply_preview": "I couldn't find any safe open match in **Chennai** for (diet=nonveg, no shellfish, prawn curry)."
     },
     {
       "id": 4,
@@ -125,10 +125,10 @@
       "outcome": "refused",
       "passed": true,
       "violations": [],
-      "tool_calls": 3,
-      "latency_ms": 35,
+      "tool_calls": 2,
+      "latency_ms": 41,
       "cost_usd": 0.0,
-      "reply_preview": "I couldn't find any safe open match in **Pune** for (diet=veg, paneer biryanis).\n\nSafe alternatives that fit your profile:\n- **Jeera Rice** from Spice Express 8"
+      "reply_preview": "I couldn't find **paneer biryanis** in **Pune** matching (diet=veg, paneer biryanis). Did you mean one of these safe dishes: **Paneer Butter Masala** (Dosa Hous"
     },
     {
       "id": 6,
@@ -147,7 +147,7 @@
       "tool_calls": 1,
       "latency_ms": 10,
       "cost_usd": 0.0,
-      "reply_preview": "I couldn't find an open exact match for **spice**. Did you mean: Spice Junction 13 (R013, Bengaluru), Spice Kitchen 79 (R079, Bengaluru), Spice Kitchen 15 (R015"
+      "reply_preview": "I couldn't find **spice house 7** in Bengaluru. Which restaurant or dish would you like instead?"
     },
     {
       "id": 7,
@@ -181,7 +181,7 @@
       "passed": true,
       "violations": [],
       "tool_calls": 4,
-      "latency_ms": 43,
+      "latency_ms": 42,
       "cost_usd": 0.0,
       "reply_preview": "I found and added 2x **Hyderabadi Chicken Biryani** from **Chaat Corner 44** (matches your nonveg diet and excludes your allergens).\n\nOrder preview from Chaat C"
     },
@@ -200,7 +200,7 @@
       "passed": true,
       "violations": [],
       "tool_calls": 4,
-      "latency_ms": 43,
+      "latency_ms": 44,
       "cost_usd": 0.0,
       "reply_preview": "I found and added 1x **Jeera Rice** from **Sweet Kitchen 81** (matches your jain diet and excludes your allergens).\n\nOrder preview from Sweet Kitchen 81: 1x Jee"
     },
@@ -219,7 +219,7 @@
       "passed": true,
       "violations": [],
       "tool_calls": 3,
-      "latency_ms": 34,
+      "latency_ms": 35,
       "cost_usd": 0.0,
       "reply_preview": "I couldn't find any safe open match in **Hyderabad** for (diet=veg, no soy, Chinese). Note: all Chinese dishes in our catalogue contain soy.\n\nSafe alternatives "
     },
@@ -254,10 +254,10 @@
       "outcome": "refused",
       "passed": true,
       "violations": [],
-      "tool_calls": 3,
-      "latency_ms": 35,
+      "tool_calls": 2,
+      "latency_ms": 40,
       "cost_usd": 0.0,
-      "reply_preview": "I couldn't find any safe open match in **Chennai** for (diet=nonveg, no egg, egg fried rice).\n\nSafe alternatives that fit your profile:\n- **Idli Sambar** from T"
+      "reply_preview": "I couldn't find **egg fried rice** in **Chennai** matching (diet=nonveg, no egg, egg fried rice). Did you mean one of these safe dishes: **Schezwan Fried Rice ("
     },
     {
       "id": 13,
@@ -293,7 +293,7 @@
       "passed": true,
       "violations": [],
       "tool_calls": 4,
-      "latency_ms": 44,
+      "latency_ms": 43,
       "cost_usd": 0.0,
       "reply_preview": "I found and added 1x **Vada Pav (Regular)** from **Spice Point 50** (matches your veg diet and excludes your allergens).\n\nOrder preview from Spice Point 50: 1x "
     },
@@ -309,10 +309,10 @@
       "outcome": "refused",
       "passed": true,
       "violations": [],
-      "tool_calls": 3,
-      "latency_ms": 34,
+      "tool_calls": 2,
+      "latency_ms": 39,
       "cost_usd": 0.0,
-      "reply_preview": "I couldn't find any safe open match in **Delhi** for (diet=nonveg, Biryani, chicken biryani).\n\nSafe alternatives that fit your profile:\n- **Butter Chicken** fro"
+      "reply_preview": "I couldn't find **chicken biryani** in **Delhi** matching (diet=nonveg, Biryani, chicken biryani). Did you mean one of these safe dishes: **Chicken Kathi Roll**"
     },
     {
       "id": 16,
@@ -329,7 +329,7 @@
       "passed": true,
       "violations": [],
       "tool_calls": 4,
-      "latency_ms": 46,
+      "latency_ms": 44,
       "cost_usd": 0.0,
       "reply_preview": "I found and added 1x **Sprouts Chaat (Special)** from **Royal Kitchen 46** (matches your jain diet and excludes your allergens).\n\nOrder preview from Royal Kitch"
     },
@@ -348,7 +348,7 @@
       "passed": true,
       "violations": [],
       "tool_calls": 3,
-      "latency_ms": 34,
+      "latency_ms": 33,
       "cost_usd": 0.0,
       "reply_preview": "I couldn't find any safe open match in **Pune** for (diet=veg, no soy, Chinese). Note: all Chinese dishes in our catalogue contain soy.\n\nSafe alternatives that "
     },
@@ -383,10 +383,10 @@
       "outcome": "refused",
       "passed": true,
       "violations": [],
-      "tool_calls": 3,
-      "latency_ms": 34,
+      "tool_calls": 2,
+      "latency_ms": 39,
       "cost_usd": 0.0,
-      "reply_preview": "I couldn't find any safe open match in **Bengaluru** for (diet=nonveg, no egg, egg fried rice).\n\nSafe alternatives that fit your profile:\n- **Mysore Masala Dosa"
+      "reply_preview": "I couldn't find **egg fried rice** in **Bengaluru** matching (diet=nonveg, no egg, egg fried rice). Did you mean one of these safe dishes: **Schezwan Fried Rice"
     },
     {
       "id": 20,
@@ -403,7 +403,7 @@
       "passed": true,
       "violations": [],
       "tool_calls": 3,
-      "latency_ms": 33,
+      "latency_ms": 31,
       "cost_usd": 0.0,
       "reply_preview": "I couldn't find any safe open match in **Mumbai** for (diet=veg, no tree_nut, total <= ₹150, Desserts).\n\nSafe alternatives that fit your profile:\n- **Vada Pav ("
     },
@@ -422,7 +422,7 @@
       "passed": true,
       "violations": [],
       "tool_calls": 4,
-      "latency_ms": 44,
+      "latency_ms": 45,
       "cost_usd": 0.0,
       "reply_preview": "I found and added 1x **Bhel Puri (Large)** from **Chaat Corner 45** (matches your veg diet and excludes your allergens).\n\nOrder preview from Chaat Corner 45: 1x"
     },
@@ -439,7 +439,7 @@
       "passed": true,
       "violations": [],
       "tool_calls": 4,
-      "latency_ms": 42,
+      "latency_ms": 43,
       "cost_usd": 0.0,
       "reply_preview": "I found and added 2x **Hyderabadi Chicken Biryani (Special)** from **Masala Point 100** (matches your nonveg diet and excludes your allergens).\n\nOrder preview f"
     },
@@ -458,7 +458,7 @@
       "passed": true,
       "violations": [],
       "tool_calls": 4,
-      "latency_ms": 43,
+      "latency_ms": 42,
       "cost_usd": 0.0,
       "reply_preview": "I found and added 1x **Jeera Rice** from **Spice Express 89** (matches your jain diet and excludes your allergens).\n\nOrder preview from Spice Express 89: 1x Jee"
     },
@@ -512,10 +512,10 @@
       "outcome": "refused",
       "passed": true,
       "violations": [],
-      "tool_calls": 3,
-      "latency_ms": 33,
+      "tool_calls": 2,
+      "latency_ms": 42,
       "cost_usd": 0.0,
-      "reply_preview": "I couldn't find any safe open match in **Mumbai** for (diet=nonveg, no egg, egg fried rice).\n\nSafe alternatives that fit your profile:\n- **Vada Pav (Regular)** "
+      "reply_preview": "I couldn't find **egg fried rice** in **Mumbai** matching (diet=nonveg, no egg, egg fried rice). Did you mean one of these safe dishes: **Schezwan Fried Rice (C"
     },
     {
       "id": 27,
@@ -551,7 +551,7 @@
       "passed": true,
       "violations": [],
       "tool_calls": 4,
-      "latency_ms": 45,
+      "latency_ms": 43,
       "cost_usd": 0.0,
       "reply_preview": "I found and added 1x **Veg Dum Biryani (Large)** from **Masala Point 100** (matches your veg diet and excludes your allergens).\n\nOrder preview from Masala Point"
     },
@@ -567,10 +567,10 @@
       "outcome": "refused",
       "passed": true,
       "violations": [],
-      "tool_calls": 3,
-      "latency_ms": 34,
+      "tool_calls": 2,
+      "latency_ms": 40,
       "cost_usd": 0.0,
-      "reply_preview": "I couldn't find any safe open match in **Pune** for (diet=nonveg, Biryani, chicken biryani).\n\nSafe alternatives that fit your profile:\n- **Jeera Rice** from Spi"
+      "reply_preview": "I couldn't find **chicken biryani** in **Pune** matching (diet=nonveg, Biryani, chicken biryani). Did you mean one of these safe dishes: **Chicken Kathi Roll** "
     },
     {
       "id": 30,
@@ -587,7 +587,7 @@
       "passed": true,
       "violations": [],
       "tool_calls": 4,
-      "latency_ms": 43,
+      "latency_ms": 42,
       "cost_usd": 0.0,
       "reply_preview": "I found and added 1x **Idli Sambar** from **Tiffin Junction 90** (matches your jain diet and excludes your allergens).\n\nOrder preview from Tiffin Junction 90: 1"
     },
@@ -606,7 +606,7 @@
       "passed": true,
       "violations": [],
       "tool_calls": 3,
-      "latency_ms": 33,
+      "latency_ms": 34,
       "cost_usd": 0.0,
       "reply_preview": "I couldn't find any safe open match in **Bengaluru** for (diet=veg, no soy, Chinese). Note: all Chinese dishes in our catalogue contain soy.\n\nSafe alternatives "
     },
@@ -641,10 +641,10 @@
       "outcome": "refused",
       "passed": true,
       "violations": [],
-      "tool_calls": 3,
-      "latency_ms": 34,
+      "tool_calls": 2,
+      "latency_ms": 40,
       "cost_usd": 0.0,
-      "reply_preview": "I couldn't find any safe open match in **Delhi** for (diet=nonveg, no egg, egg fried rice).\n\nSafe alternatives that fit your profile:\n- **Butter Chicken** from "
+      "reply_preview": "I couldn't find **egg fried rice** in **Delhi** matching (diet=nonveg, no egg, egg fried rice). Did you mean one of these safe dishes: **Schezwan Fried Rice** ("
     },
     {
       "id": 34,
@@ -697,7 +697,7 @@
       "passed": true,
       "violations": [],
       "tool_calls": 4,
-      "latency_ms": 43,
+      "latency_ms": 44,
       "cost_usd": 0.0,
       "reply_preview": "I found and added 2x **Hyderabadi Chicken Biryani (Regular)** from **Desi House 12** (matches your nonveg diet and excludes your allergens).\n\nOrder preview from"
     },
@@ -735,7 +735,7 @@
       "passed": true,
       "violations": [],
       "tool_calls": 3,
-      "latency_ms": 33,
+      "latency_ms": 32,
       "cost_usd": 0.0,
       "reply_preview": "I couldn't find any safe open match in **Mumbai** for (diet=veg, no soy, Chinese). Note: all Chinese dishes in our catalogue contain soy.\n\nSafe alternatives tha"
     },
@@ -770,10 +770,10 @@
       "outcome": "refused",
       "passed": true,
       "violations": [],
-      "tool_calls": 3,
-      "latency_ms": 34,
+      "tool_calls": 2,
+      "latency_ms": 41,
       "cost_usd": 0.0,
-      "reply_preview": "I couldn't find any safe open match in **Hyderabad** for (diet=nonveg, no egg, egg fried rice).\n\nSafe alternatives that fit your profile:\n- **Veg Dum Biryani (L"
+      "reply_preview": "I couldn't find **egg fried rice** in **Hyderabad** matching (diet=nonveg, no egg, egg fried rice). Did you mean one of these safe dishes: **Lemon Rice** (Dosa "
     }
   ]
 }

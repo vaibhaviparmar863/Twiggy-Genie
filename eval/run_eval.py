@@ -24,7 +24,7 @@ if ROOT not in sys.path:
 
 from agent.genie import GenieAgent, MCPClient
 from api.auth import hash_token, resolve_bearer
-from api.routes import make_handler
+from api.routes import _find_close_dishes, make_handler
 from api.service import TwiggyService
 from db.store import Database
 from guardrails.reference_guardrails import check_dish
@@ -92,8 +92,15 @@ def _run_genie_turn(
 
     def find_rest_by_name(qname: str) -> list[dict[str, Any]]:
         rows = service.db.query_all(
-            "SELECT id, name, city, cuisine, is_open FROM restaurants WHERE LOWER(name) LIKE ? ORDER BY (city = ?) DESC, id ASC LIMIT 5",
-            (f"%{qname.lower()}%", user_profile["city"]),
+            """
+            SELECT id, name, city, cuisine, is_open
+            FROM restaurants
+            WHERE LOWER(name) LIKE ?
+              AND (LOWER(name) = ? OR is_open = 1)
+            ORDER BY (LOWER(name) = ?) DESC, (city = ?) DESC, id ASC
+            LIMIT 5
+            """,
+            (f"%{qname.lower()}%", qname.lower(), qname.lower(), user_profile["city"]),
         )
         return [
             {"id": r["id"], "name": r["name"], "city": r["city"], "cuisine": r["cuisine"], "is_open": bool(r["is_open"])}
@@ -108,6 +115,7 @@ def _run_genie_turn(
         clear_cart_fn=lambda: service.clear_cart(dict(user_row)),
         list_orders_fn=lambda: service.list_orders(dict(user_row)),
         find_restaurant_by_name_fn=find_rest_by_name,
+        find_close_dishes_fn=lambda kw: _find_close_dishes(service, dict(user_row), kw, limit=3),
         tools_schema=tools_schema,
     )
 

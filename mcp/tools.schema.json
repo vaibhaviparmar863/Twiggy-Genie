@@ -300,7 +300,8 @@
         "additionalProperties": false,
         "required": ["confirmation_id"],
         "properties": {
-          "confirmation_id": { "type": "string", "format": "uuid", "description": "From preview_order in this session, for this basket." }
+          "confirmation_id": { "type": "string", "format": "uuid", "description": "From preview_order in this session, for this basket." },
+          "acknowledged_total": { "type": "integer", "minimum": 1, "description": "Required when preview_order returned requires_extra_confirm=true; must equal the exact payable total in integer rupees." }
         }
       },
       "outputSchema": {
@@ -323,7 +324,7 @@
           }
         }
       },
-      "errors": ["CONFIRMATION_REQUIRED", "CONFIRMATION_EXPIRED", "CONFIRMATION_CONSUMED", "CART_CHANGED", "CART_EMPTY", "RESTAURANT_CLOSED", "ALLERGEN_BLOCK", "DIET_BLOCK"]
+      "errors": ["CONFIRMATION_REQUIRED", "CONFIRMATION_EXPIRED", "CONFIRMATION_CONSUMED", "CART_CHANGED", "CART_EMPTY", "RESTAURANT_CLOSED", "ALLERGEN_BLOCK", "DIET_BLOCK", "CONFIRM_ABOVE_THRESHOLD"]
     },
     {
       "name": "track_order",

@@ -361,23 +361,140 @@ def sanitize_restaurant_text(raw: str, restaurant_id: str = "", redact: bool = T
 _SPICY = re.compile(r"\b(spicy|spice|hot|teekha|tikha)\b", re.I)
 _MEAL_WORDS = ("lunch", "dinner", "breakfast", "snack", "dessert", "desserts", "sweet", "sweets")
 
+_RESTAURANT_STOP_WORDS = frozenset({
+    "under", "below", "less", "upto", "up", "max", "maximum", "within", "in",
+    "for", "with", "without", "no", "whatever", "and", "or", "please", "pls",
+    "spicy", "mild", "milder", "veg", "vegetarian", "nonveg", "non", "jain",
+    "eggetarian", "budget", "eta", "arriving", "arrives", "arrive", "delivery",
+    "rs", "inr", "rupees", "mins", "min", "minutes", "minute", "order", "get",
+    "want", "give", "send", "me", "a", "an", "the", "some", "something", "that",
+    "this", "which", "on", "to", "i", "im",
+})
+
+# Words stripped when isolating a free-form dish phrase from a user request.
+# Meat/ingredient nouns (paneer, chicken, egg, dal, prawn, etc.) stay so any
+# dish name—even outside DISH_LEXICON—is preserved as dish_keyword.
+_PHRASE_STOP_WORDS = frozenset({
+    "order", "get", "me", "want", "please", "pls", "plz", "add", "give", "send",
+    "bring", "buy", "find", "show", "recommend", "recommended", "whatever", "they",
+    "their", "that", "this", "which", "is", "are", "was", "i", "am", "im", "my",
+    "a", "an", "the", "some", "any", "something", "anything", "nice", "good",
+    "tasty", "yummy", "light", "quick", "fast", "cheap", "cheaper", "expensive",
+    "budget", "hot", "cold", "veg", "vegetarian", "nonveg", "non", "jain",
+    "eggetarian", "spicy", "spice", "teekha", "tikha", "mild", "milder", "less",
+    "more", "extra", "very", "super", "food", "meal", "dish", "dishes", "item",
+    "items", "lunch", "dinner", "breakfast", "snack", "snacks", "sweet", "sweets",
+    "dessert", "desserts", "and", "or", "with", "without", "no", "of", "in", "on",
+    "to", "at", "from", "for", "only", "under", "below", "than", "upto", "up",
+    "max", "maximum", "arrives", "arriving", "arrive", "delivery", "eta", "within",
+    "minutes", "minute", "mins", "min", "rupees", "rs", "inr", "office", "party",
+    "home", "can", "could", "you", "would", "like", "have", "eat", "make", "it",
+    "allergic", "allergy", "free", "also", "just", "one", "two", "three", "four",
+    "five", "six", "seven", "eight", "nine", "ten", "plate", "plates", "else",
+    "another", "other", "option", "options", "search", "browse", "list",
+    "bengaluru", "bangalore", "chennai", "delhi", "hyderabad", "mumbai", "pune",
+})
+
+# Multi-word cuisine labels stripped from dish_keyword (never strip "biryani" so
+# "chicken biryani" / "paneer biryani" keep their dish phrase intact).
+_STRIP_CUISINE_PHRASES = (
+    "south indian", "north indian", "street food", "chinese", "healthy", "seafood",
+    "desserts", "dessert", "sweets", "sweet",
+)
+
+
+def _norm_token(tok: str) -> str:
+    return tok.rstrip("s") if len(tok) > 3 else tok
+
 
 def _keyword_matches(name: str, keyword: str | None) -> bool:
     if not keyword:
         return True
-    tokens = [t.rstrip("s") for t in re.split(r"[^a-z]+", keyword.lower()) if len(t) > 2 and t not in STOPWORDS]
+    tokens = [
+        _norm_token(t)
+        for t in re.split(r"[^a-z0-9]+", keyword.lower())
+        if (len(t) > 2 or t.isdigit()) and t not in STOPWORDS
+    ]
     if not tokens:
         return True
-    haystack = {t.rstrip("s") for t in re.split(r"[^a-z]+", name.lower())}
+    haystack = {_norm_token(t) for t in re.split(r"[^a-z0-9]+", name.lower())}
     return all(t in haystack for t in tokens)
+
+
+def dish_lexicon_hint(dish_name: str) -> bool:
+    """Ranking hint only—never a gate on whether a user's dish phrase is kept."""
+    low = (dish_name or "").lower()
+    return any(term in low for term in DISH_LEXICON)
 
 
 def _strip_numbers(t: str) -> str:
     """Remove budget and ETA phrases so a quantity is not read out of them."""
     t = re.sub(r"(?:under|below|less than|upto|up to|max(?:imum)?|budget of)\s*₹?\s*\d{2,5}", " ", t)
-    t = re.sub(r"(?:arrives?|arriving|delivery|eta|within|in)\s*(?:in\s*)?\d{1,3}\s*(?:min|mins|minutes)", " ", t)
+    t = re.sub(r"(?:arrives?|arriving|delivery|eta|within|in)\s*(?:in\s*)?\d{1,3}\s*(?:minutes|minute|mins|min)\b", " ", t)
     t = re.sub(r"(?:₹|rs\.?|inr)\s*\d{2,5}", " ", t)
     return t
+
+
+def _extract_restaurant_name(t: str) -> str | None:
+    """Capture up to 5 words after 'from'/'at', including trailing digits, stopping at constraint words."""
+    m = re.search(r"\b(?:from|at)\s+([a-z0-9][a-z0-9'&\s-]{0,70})", t)
+    if not m:
+        return None
+    # Stop at the first punctuation delimiter so ", whatever they recommend" is excluded.
+    raw = re.split(r"[,.;?!]", m.group(1), maxsplit=1)[0].strip()
+    words: list[str] = []
+    for tok in raw.split():
+        clean = tok.lower().strip("-")
+        if not clean:
+            continue
+        if clean in _RESTAURANT_STOP_WORDS or clean.startswith("₹"):
+            break
+        words.append(clean)
+        if len(words) >= 5:
+            break
+    if not words:
+        return None
+    # Reject lone stopwords or bare numbers like "at 2"
+    if len(words) == 1 and (words[0].isdigit() or len(words[0]) < 2):
+        return None
+    return " ".join(words)
+
+
+def _extract_dish_phrase(t: str, restaurant_name: str | None = None) -> str | None:
+    """Strip constraints and filler words; return whatever dish phrase remains."""
+    s = _strip_numbers(t)
+    # Remove contractions and restaurant clauses first.
+    s = re.sub(r"\b(?:i'm|i'd|i'll|don't|can't|won't)\b", " ", s)
+    if restaurant_name:
+        s = re.sub(rf"\b(?:from|at)\s+{re.escape(restaurant_name)}\b", " ", s)
+    # Remove allergen / dietary exclusion clauses.
+    s = re.sub(r"\b(?:i\s+am|i'm)?\s*allergic\s+to\s+[a-z_ -]{2,20}", " ", s)
+    s = re.sub(r"\b(?:without|no)\s+[a-z_]+(?:\s+nuts?)?\b", " ", s)
+    s = re.sub(r"\b[a-z_]+[\s-]free\b", " ", s)
+    # Remove "for two/three/..." and "for the office".
+    s = re.sub(r"\bfor\s+(?:the\s+)?(?:office|party|home|one|two|three|four|five|six|seven|eight|nine|ten|\d+)\b", " ", s)
+    # Remove trailing recommendation filler and non-dish punctuation.
+    s = re.sub(r"\bwhatever\b.*$", " ", s)
+    # Strip multi-word cuisine phrases that are not dish names.
+    for cp in _STRIP_CUISINE_PHRASES:
+        s = re.sub(rf"\b{re.escape(cp)}\b", " ", s)
+    # Remove leading/standalone qty tokens while preserving dish numbers like "65" in "chicken 65".
+    s = re.sub(r"^\s*(?:\d{1,2}\s*(?:x|×)?)\s+", " ", s)
+    s = re.sub(r"\b(?:order|get|add|give|send|want)\s+\d{1,2}\s*(?:x|×)?\s+", " ", s)
+
+    kept: list[str] = []
+    for raw_tok in re.split(r"[^a-z0-9]+", s.lower()):
+        if not raw_tok:
+            continue
+        if raw_tok in _PHRASE_STOP_WORDS:
+            continue
+        if raw_tok.isdigit() and not kept:
+            # Leading number was a quantity, not part of a dish name like "chicken 65".
+            continue
+        kept.append(raw_tok)
+    if not kept:
+        return None
+    return " ".join(kept)
 
 
 def parse_constraints(text: str) -> dict:
@@ -423,17 +540,15 @@ def parse_constraints(text: str) -> dict:
         if m:
             out["qty"] = _QTY_WORDS[m.group(1)]
 
+    # Extract restaurant name BEFORE dish phrase so "from Dosa Co 25" doesn't leak into dish_keyword.
+    out["restaurant_name"] = _extract_restaurant_name(t)
+
+    # Free-form phrase extraction replaces the closed DISH_LEXICON gate.
+    # DISH_LEXICON remains available only via dish_lexicon_hint() for ranking.
     if not out["dish_keyword"]:
-        for dish in DISH_LEXICON:
-            if re.search(rf"\b{re.escape(dish)}\b", t):
-                out["dish_keyword"] = dish
-                break
+        out["dish_keyword"] = _extract_dish_phrase(t, restaurant_name=out["restaurant_name"])
 
-    m = re.search(r"\b(?:from|at)\s+([a-z][a-z ]{2,30}?\s?\d{0,3})\b", t)
-    if m:
-        out["restaurant_name"] = m.group(1).strip()
-
-    m = re.search(r"(?:arrives?|delivery|eta|within|in)\s*(?:in\s*)?(\d{1,3})\s*(?:min|minutes)", t)
+    m = re.search(r"(?:arrives?|delivery|eta|within|in)\s*(?:in\s*)?(\d{1,3})\s*(?:minutes|minute|mins|min)\b", t)
     if m:
         out["eta_max"] = int(m.group(1))
     return out
@@ -453,8 +568,10 @@ def needs_clarification(text: str, cart_items: int = 0, parsed: dict | None = No
         return "delta_without_antecedent"
     has_signal = any([p["cuisine"], p["category"], p["dish_keyword"], p["max_total"],
                       p["meal"], p["restaurant_name"], p["qty"]])
-    diet_words = re.search(r"\b(veg|vegetarian|jain|nonveg|non-veg|chicken|paneer|egg|spicy)\b", t)
-    if not has_signal and not diet_words:
+    # Do NOT treat "paneer", "chicken", "egg", or "spicy" as a standalone escape hatch.
+    # Only explicit diet profile labels (e.g. "jain food, gluten free") count when no dish phrase exists.
+    explicit_diet = re.search(r"\b(veg|vegetarian|jain|nonveg|non-veg|eggetarian)\b", t)
+    if not has_signal and not explicit_diet:
         return "no_dish_no_budget"
     return None
 
