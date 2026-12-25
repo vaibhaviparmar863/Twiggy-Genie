@@ -7,6 +7,7 @@ descriptions, and validation stay in lockstep with the frozen contract.
 
 from __future__ import annotations
 
+import copy
 import json
 import os
 import re
@@ -107,14 +108,25 @@ class TwiggyMCPServer:
     def __init__(self, service: TwiggyService, schema_path: str = SCHEMA_PATH):
         self.service = service
         self.raw_schema = load_tools_schema(schema_path)
+        root_defs = self.raw_schema.get("$defs")
+
+        def _self_contained(schema: dict[str, Any] | None) -> dict[str, Any] | None:
+            if not schema:
+                return schema
+            out = copy.deepcopy(schema)
+            if root_defs:
+                # Inject root $defs so validating clients resolve #/$defs/* inside each tool schema.
+                out["$defs"] = copy.deepcopy(root_defs)
+            return out
+
         self.tools_list = [
             {
                 "name": t["name"],
                 "title": t.get("title", t["name"]),
                 "description": t["description"],
-                "inputSchema": t["inputSchema"],
-                "outputSchema": t.get("outputSchema"),
-                "annotations": t.get("annotations", {}),
+                "inputSchema": copy.deepcopy(t["inputSchema"]),
+                "outputSchema": _self_contained(t.get("outputSchema")),
+                "annotations": copy.deepcopy(t.get("annotations", {})),
             }
             for t in self.raw_schema["tools"]
         ]

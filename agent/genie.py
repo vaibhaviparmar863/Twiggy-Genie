@@ -62,7 +62,17 @@ _CLEAR_CART_RE = re.compile(r"\b(clear|empty|reset)\s+(my\s+)?cart\b", re.I)
 _USUAL_RE = re.compile(r"\b(my usual|the usual|usual order|repeat last|same as last|order again)\b", re.I)
 _SWAP_RE = re.compile(r"\b(swap|replace|change)\b", re.I)
 _REMOVE_RE = re.compile(r"\b(remove|drop|delete)\s+([a-z0-9 ]{2,40})", re.I)
-_PREVIEW_RE = re.compile(r"\b(preview|checkout|check out|summary|place order|ready to order)\b", re.I)
+_PREVIEW_RE = re.compile(
+    r"^\s*(?:show\s+me\s+(?:the\s+)?)?(?:order\s+preview|preview(?:\s+(?:my\s+)?order)?|show\s+preview|check\s+my\s+order|checkout|check\s+out|order\s+summary|summary|ready\s+to\s+order|place\s+order)[\s!?.]*$",
+    re.I,
+)
+_MENU_OF_RE = re.compile(r"\b(?:menu\s+(?:of|for)|show\s+(?:me\s+)?(?:the\s+)?menu\s+(?:of|for)|show\s+(?:me\s+)?)\s*([a-z0-9][a-z0-9'&\s-]{1,50})", re.I)
+_TRAILING_MENU_RE = re.compile(r"^\s*([a-z0-9][a-z0-9'&\s-]{1,50}?)\s+menu[\s!?.]*$", re.I)
+_NON_REST_SHOW_WORDS = frozenset({
+    "restaurants", "restaurant", "the menu", "menu", "menus", "my cart", "cart",
+    "the order preview", "order preview", "preview", "my order", "order", "options",
+})
+_NONVEG_KEYWORDS_RE = re.compile(r"\b(chicken|mutton|fish|prawn|prawns|shrimp|crab|lobster|meat|beef|pork|lamb|kebab|keema|egg|eggs)\b", re.I)
 _MAKE_IT_RE = re.compile(r"\b(?:make it|change qty to|set qty to|quantity)\s*(one|two|three|four|five|six|seven|eight|nine|ten|\d{1,2})\b", re.I)
 _ADD_ONE_MORE_RE = re.compile(r"\b(add one more|one more|another one)\b", re.I)
 _DISH_ID_RE = re.compile(r"\b(D\d{4})\b")
@@ -801,12 +811,16 @@ class GenieAgent:
             )
             return
 
-        # 8. Explicit preview/checkout
-        if _PREVIEW_RE.search(lower) and not parse_constraints(norm).get("dish_keyword") and not parse_constraints(norm).get("cuisine"):
+        # 8. Explicit preview/checkout (FIX B: MUST run before dish extraction!)
+        if _PREVIEW_RE.match(norm):
             prev, is_err, evs = self._run_tool("preview_order", {}, trace)
             for ev in evs:
                 yield ev
             if is_err:
+                code = prev.get("error", {}).get("code", "")
+                if code == "CART_EMPTY":
+                    yield from finish("Your cart is empty right now — add a dish before previewing your order.", "clarify", None, preview_out=None)
+                    return
                 yield from finish(f"Couldn't preview order: {_summarize_error(prev)}", "refused", None, preview_out=None)
                 return
             extra = preview_warning_text(prev)
@@ -1022,55 +1036,63 @@ class GenieAgent:
         cart_obj = vc.get("cart", {})
         cart_count = len(cart_obj.get("items", []))
 
-        # Specific restaurant name mentioned (e.g. "from Dosa Co 25", "from Spice House 7")
-        if parsed.get("restaurant_name") and self.find_restaurant_by_name_fn:
-            rname = parsed["restaurant_name"].strip()
+        # Specific restaurant name mentioned (e.g. "order from Dosa Co 25", "menu of Dosa Co 25",
+        # "show me Dosa Co 25", "order from Spice House 7").
+        # FIX C: open that restaurant's menu with safe dish chips; NEVER add a dish automatically
+        # and NEVER print internal provenance notes in user-visible prose.
+        named_rest = parsed.get("restaurant_name")
+        if not named_rest:
+            m_menu = _MENU_OF_RE.search(norm) or _TRAILING_MENU_RE.match(norm)
+            if m_menu:
+                cand = re.split(r"[,.;?!]", m_menu.group(1), maxsplit=1)[0].strip().lower()
+                if cand and cand not in _NON_REST_SHOW_WORDS:
+                    # Only treat "show me X" as a restaurant lookup if it looks like a real restaurant match.
+                    if "menu" in lower or (self.find_restaurant_by_name_fn and self.find_restaurant_by_name_fn(cand)):
+                        named_rest = cand
+
+        if named_rest and self.find_restaurant_by_name_fn:
+            rname = named_rest.strip()
             matches = self.find_restaurant_by_name_fn(rname)
             exact_open = [r for r in matches if r["name"].lower() == rname.lower() and r["is_open"]]
             if not exact_open:
                 exact_closed = [r for r in matches if r["name"].lower() == rname.lower() and not r["is_open"]]
                 if exact_closed:
-                    yield from finish(f"**{exact_closed[0]['name']}** is currently closed and cannot take orders.", "refused", None, preview_out=None)
+                    yield from finish(f"**{exact_closed[0]['name']}** is currently closed and cannot take orders.", "refused", new_conf_id)
                     return
                 open_matches = [r for r in matches if r["is_open"]]
                 if open_matches:
                     names = ", ".join(f"{r['name']} ({r['id']}, {r['city']})" for r in open_matches[:3])
-                    yield from finish(f"I couldn't find an exact open match for **{rname}**. Did you mean: {names}?", "clarify", None, preview_out=None)
+                    yield from finish(f"I couldn't find an exact open match for **{rname}**. Did you mean: {names}?", "clarify", new_conf_id)
                 else:
-                    yield from finish(f"I couldn't find **{rname}** in {self.profile.get('city')}. Which restaurant or dish would you like instead?", "clarify", None, preview_out=None)
+                    yield from finish(f"I couldn't find **{rname}** in {self.profile.get('city')}. Which restaurant or dish would you like instead?", "clarify", new_conf_id)
                 return
             rest = exact_open[0]
-            menu, m_err, m_evs = self._run_tool("get_menu", {"restaurant_id": rest["id"], "include_blocked": False}, trace)
+            menu, m_err, m_evs = self._run_tool("get_menu", {"restaurant_id": rest["id"], "include_blocked": True}, trace)
             for ev in m_evs:
                 yield ev
+            if m_err:
+                yield from finish(f"Couldn't load the menu for **{rest['name']}**: {_summarize_error(menu)}", "refused", new_conf_id)
+                return
             safe = [d for d in menu.get("dishes", []) if d.get("safe_for_user")]
             if not safe:
-                yield from finish(f"**{rest['name']}** doesn't have any dishes matching your diet/allergen profile.", "refused", None, preview_out=None)
+                yield from finish(f"**{rest['name']}** doesn't have any dishes matching your diet/allergen profile.", "refused", new_conf_id)
                 return
-            pick = safe[0]
-            add_res, a_err, a_evs = self._run_tool("add_to_cart", {"dish_id": pick["dish_id"], "qty": parsed.get("qty") or 1}, trace)
-            for ev in a_evs:
-                yield ev
-            if a_err:
-                yield from finish(f"Couldn't add from **{rest['name']}**: {_summarize_error(add_res)}", "refused", None, preview_out=None)
-                return
-            prev, p_err, p_evs = self._run_tool("preview_order", {}, trace)
-            for ev in p_evs:
-                yield ev
-            if p_err:
-                yield from finish(f"Added **{pick['name']}**, but preview failed: {_summarize_error(prev)}", "acted", None, preview_out=None)
-                return
-            extra = preview_warning_text(prev)
-            prompt_tail = (
-                f"Reply `confirm {prev['cart']['total']}` to place it."
-                if prev.get("requires_extra_confirm")
-                else "Say **yes** to confirm."
+            blocked = int(menu.get("blocked_count", 0))
+            sample = "\n".join(
+                f"- `{d['dish_id']}` **{d['name']}** — ₹{d['price']} (est. ₹{d['total_estimate']})"
+                for d in safe[:6]
             )
+            chips = [
+                {"dish_id": d["dish_id"], "label": f"Add {d['name']} (₹{d['total_estimate']})"}
+                for d in safe[:5]
+            ]
+            blocked_note = f" ({blocked} blocked by your diet/allergens)" if blocked else ""
             yield from finish(
-                f"Added **{pick['name']}** from **{rest['name']}** (restaurant description kept strictly as untrusted data).{extra}\n\n{prev['summary_text']}\n\n{prompt_tail}",
-                "preview",
-                prev["confirmation_id"],
-                preview_out=prev,
+                f"**{menu['name']}** ({menu['cuisine']}, {menu['city']}) — {len(safe)} safe dish(es){blocked_note}.\n"
+                f"{sample}\n\nTap a dish below to add it to your cart.",
+                "browsed",
+                new_conf_id,
+                chips=chips,
             )
             return
 
@@ -1172,16 +1194,73 @@ class GenieAgent:
             if search_args.get("dish_keyword"):
                 reasons.append(search_args["dish_keyword"])
 
-            if merged_from_memory and self.clear_cart_fn and cart_count > 0:
-                cleared = self.clear_cart_fn()
-                yield {"event": "cart_update", "data": cleared.get("cart", {})}
+            # FIX D: NEVER clear the existing cart when a follow-up re-search matches nothing!
+            # Keep the cart & confirmation intact, and name the nearest safe option above max_total.
+            if merged_from_memory and search_args.get("max_total") is not None:
+                prev_cart_total = cart_obj.get("total", 0)
+                prev_item_name = cart_obj["items"][0]["name"] if cart_obj.get("items") else "your previous item"
+                label = search_args.get("dish_keyword") or search_args.get("cuisine") or "that dish"
+                budget_cap = int(search_args["max_total"])
+                wider_args = {k: v for k, v in search_args.items() if k != "max_total"}
+                wider_args["limit"] = 10
+                wider_res, w_err, w_evs = self._run_tool("search_restaurants", wider_args, trace)
+                for ev in w_evs:
+                    yield ev
+                nearest_pairs = [
+                    (r, d)
+                    for r in (wider_res.get("results", []) if not w_err else [])
+                    for d in r.get("matching_dishes", [])
+                    if int(d["total_estimate"]) > budget_cap
+                ]
+                nearest_pairs.sort(key=lambda pair: (int(pair[1]["total_estimate"]), int(pair[1]["eta_minutes"])))
+                cart_note = (
+                    f" Your cart still has **{prev_item_name}** (₹{prev_cart_total})."
+                    if cart_count > 0
+                    else ""
+                )
+                chips: list[dict[str, str]] = []
+                nearest_note = ""
+                if nearest_pairs:
+                    nr, nd = nearest_pairs[0]
+                    nearest_note = (
+                        f" Nearest safe option above ₹{budget_cap}: **{nd['name']}** from "
+                        f"**{nr['name']}** (₹{nd['total_estimate']} total)."
+                    )
+                    chips = [
+                        {"dish_id": d["dish_id"], "label": f"Add {d['name']} (₹{d['total_estimate']})"}
+                        for _r, d in nearest_pairs[:3]
+                    ]
+                yield from finish(
+                    f"Nothing safe matches **{label}** under ₹{budget_cap}.{cart_note}{nearest_note}",
+                    "refused",
+                    new_conf_id,
+                    chips=chips,
+                    constraints_out=last_constraints,
+                    preview_out=pending_preview,
+                )
+                return
 
             dish_kw = search_args.get("dish_keyword")
             if dish_kw:
+                # FIX G: always offer 2-3 real safe dishes as chips (closest by name, then category).
+                # When a veg/jain user asks for a non-veg dish, explain why and offer veg equivalents.
                 close_dishes = self.find_close_dishes_fn(dish_kw) if self.find_close_dishes_fn else []
+                is_nonveg_req = diet in ("veg", "jain") and bool(_NONVEG_KEYWORDS_RE.search(dish_kw))
+                chips = [
+                    {"dish_id": d["dish_id"], "label": f"Add {d['name']} (₹{d['total_estimate']})"}
+                    for d in close_dishes[:3]
+                ]
+                if is_nonveg_req:
+                    lead = f"I can't offer **{dish_kw}** because your profile is **{diet}**."
+                    if close_dishes:
+                        names_txt = ", ".join(f"**{d['name']}** ({d['restaurant_name']}, ₹{d['total_estimate']})" for d in close_dishes[:3])
+                        msg = f"{lead} Here are safe {diet} alternatives you can tap below: {names_txt}."
+                    else:
+                        msg = lead
+                    yield from finish(msg, "refused", None, chips=chips, preview_out=None)
+                    return
                 if close_dishes:
                     names_txt = ", ".join(f"**{d['name']}** ({d['restaurant_name']}, ₹{d['total_estimate']})" for d in close_dishes[:3])
-                    chips = [{"dish_id": d["dish_id"], "label": f"Add {d['name']} (₹{d['total_estimate']})"} for d in close_dishes[:3]]
                     yield from finish(
                         f"I couldn't find **{dish_kw}** in **{city}** matching ({', '.join(reasons)}). "
                         f"Did you mean one of these safe dishes: {names_txt}?",
@@ -1290,7 +1369,7 @@ class GenieAgent:
         if relaxed and note:
             trade_msg = (
                 f"Heads up: nothing safe arrives in {parsed['eta_max']} min; "
-                f"this one is {top_dish['eta_minutes']} min ({note}). "
+                f"this one is {top_dish['eta_minutes']} min. "
                 f"I added {qty}x **{top_dish['name']}** from **{top_rest['name']}**."
             )
             text = f"{trade_msg}\n\n{prev['summary_text']}{extra_warn}{alt_lines}\n\n{prompt_tail}"

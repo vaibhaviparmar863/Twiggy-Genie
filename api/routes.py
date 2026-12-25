@@ -36,6 +36,34 @@ WEB_DIR = os.path.join(ROOT, "web")
 _SESSION_STATE_LOCK = threading.Lock()
 _PENDING_CONFIRM: dict[str, dict[str, Any]] = {}
 
+# Fix E: server-side 1s idempotency / duplicate-send guard for POST /api/chat.
+_RECENT_CHAT_LOCK = threading.Lock()
+_RECENT_CHAT_TURNS: dict[tuple[str, str], dict[str, Any]] = {}
+_CHAT_DEDUPE_SECONDS = 1.0
+
+
+def _try_acquire_chat_turn(user_id: str, dedupe_key: str) -> tuple[bool, dict[str, Any] | None]:
+    """Return (acquired, cached_done). Rejects duplicate identical turns within 1.0s."""
+    now = time.monotonic()
+    key = (user_id, dedupe_key)
+    with _RECENT_CHAT_LOCK:
+        # Opportunistically prune entries older than 10s.
+        stale = [k for k, v in _RECENT_CHAT_TURNS.items() if not v["in_flight"] and (now - v["ts"]) > 10.0]
+        for k in stale:
+            _RECENT_CHAT_TURNS.pop(k, None)
+
+        prev = _RECENT_CHAT_TURNS.get(key)
+        if prev and (prev["in_flight"] or (now - prev["ts"]) <= _CHAT_DEDUPE_SECONDS):
+            return False, prev.get("done")
+        _RECENT_CHAT_TURNS[key] = {"ts": now, "in_flight": True, "done": None}
+        return True, None
+
+
+def _release_chat_turn(user_id: str, dedupe_key: str, done_data: dict[str, Any] | None) -> None:
+    key = (user_id, dedupe_key)
+    with _RECENT_CHAT_LOCK:
+        _RECENT_CHAT_TURNS[key] = {"ts": time.monotonic(), "in_flight": False, "done": done_data}
+
 
 def _get_session_state(user_id: str) -> tuple[str | None, dict[str, Any] | None, dict[str, Any] | None]:
     with _SESSION_STATE_LOCK:
@@ -72,14 +100,31 @@ def _set_pending(
 
 
 def _find_close_dishes(service: TwiggyService, user_row: dict[str, Any], keyword: str, limit: int = 3) -> list[dict[str, Any]]:
-    """Return 2-3 real safe open dishes in the caller's city closest to keyword."""
+    """Return 2-3 real safe open dishes in the caller's city closest to keyword.
+
+    Orders strictly by name similarity first, then falls back by inferred category
+    (e.g. beverages, dumplings/Asian, veg equivalents for non-veg requests) so
+    bare refusals always include real clickable alternatives.
+    """
     kw = (keyword or "").strip().lower()
     if not kw:
         return []
+    nonveg_words = {"chicken", "mutton", "fish", "prawn", "prawns", "shrimp", "crab", "lobster", "meat", "beef", "pork", "lamb", "kebab", "keema", "egg", "eggs"}
     kw_tokens = {t.rstrip("s") if len(t) > 3 else t for t in re.split(r"[^a-z0-9]+", kw) if len(t) >= 2}
+    non_meat_tokens = {t for t in kw_tokens if t not in nonveg_words and not t.isdigit()}
+
+    preferred_cuisines: set[str] = set()
+    if any(w in kw for w in ("coffee", "tea", "chai", "shake", "juice", "lassi", "drink", "beverage")):
+        preferred_cuisines = {"Desserts", "South Indian", "Healthy"}
+    elif any(w in kw for w in ("momo", "dimsum", "dumpling", "noodle", "manchurian", "ramen", "sushi", "wonton")):
+        preferred_cuisines = {"Chinese", "Street Food"}
+    elif any(w in kw_tokens for w in nonveg_words):
+        preferred_cuisines = {"Biryani", "North Indian", "Street Food", "South Indian"}
+
     catalog = service.build_catalog()
     profile = service.get_profile(user_row)
-    scored: list[tuple[float, str, dict[str, Any]]] = []
+    name_scored: list[tuple[float, str, dict[str, Any]]] = []
+    cat_scored: list[tuple[int, float, int, str, dict[str, Any]]] = []
     seen_names: set[str] = set()
 
     for dish in catalog.dishes:
@@ -90,21 +135,38 @@ def _find_close_dishes(service: TwiggyService, user_row: dict[str, Any], keyword
             continue
         dname_low = dish["name"].lower()
         d_tokens = {t.rstrip("s") if len(t) > 3 else t for t in re.split(r"[^a-z0-9]+", dname_low) if len(t) >= 2}
+        total_est = totals(int(dish["price"]), catalog.config)["total"]
+        entry = {
+            "dish_id": dish["id"],
+            "name": dish["name"],
+            "restaurant_id": rest["id"],
+            "restaurant_name": rest["name"],
+            "total_estimate": total_est,
+        }
         overlap = len(kw_tokens & d_tokens)
+        non_meat_overlap = len(non_meat_tokens & d_tokens)
         ratio = difflib.SequenceMatcher(None, kw, dname_low).ratio()
-        score = overlap * 1.5 + ratio
         if overlap > 0 or ratio >= 0.45:
-            scored.append((score, dname_low, {
-                "dish_id": dish["id"],
-                "name": dish["name"],
-                "restaurant_id": rest["id"],
-                "restaurant_name": rest["name"],
-                "total_estimate": totals(int(dish["price"]), catalog.config)["total"],
-            }))
+            # Prefer non-meat dish-noun equivalents (e.g. Veg Biryani for Chicken Biryani) when available.
+            score = non_meat_overlap * 2.0 + overlap * 1.2 + ratio
+            name_scored.append((score, dname_low, entry))
+        else:
+            in_cat = 1 if rest["cuisine"] in preferred_cuisines else 0
+            cat_scored.append((in_cat, float(dish.get("rating", 0.0)), -total_est, dname_low, entry))
 
-    scored.sort(key=lambda x: (-x[0], x[2]["total_estimate"], x[2]["dish_id"]))
     out: list[dict[str, Any]] = []
-    for _sc, dlow, entry in scored:
+    name_scored.sort(key=lambda x: (-x[0], x[2]["total_estimate"], x[2]["dish_id"]))
+    for _sc, dlow, entry in name_scored:
+        if dlow in seen_names:
+            continue
+        seen_names.add(dlow)
+        out.append(entry)
+        if len(out) >= limit:
+            return out
+
+    # Category fallback so refusals always offer up to `limit` real safe open dishes.
+    cat_scored.sort(key=lambda x: (-x[0], -x[1], -x[2], x[4]["dish_id"]))
+    for _in_cat, _rating, _neg_price, dlow, entry in cat_scored:
         if dlow in seen_names:
             continue
         seen_names.add(dlow)
@@ -565,101 +627,130 @@ def make_handler(service: TwiggyService, mcp_server: TwiggyMCPServer, server_url
                 if path == "/api/chat":
                     user = self._auth()
                     message = str(body.get("message") or "").strip()
-                    history = service.chat_history(user, limit=12)
-                    service.save_chat_message(user["id"], "user", message)
+                    idem_key = str(body.get("idempotency_key") or message.lower()).strip()
 
-                    pending_id = body.get("confirmation_id")
-                    stored_id, stored_preview, stored_constraints = _get_session_state(user["id"])
-                    if pending_id is None:
-                        pending_id = stored_id
+                    # Fix E: deduplicate rapid identical chat sends (e.g. double Enter) for the same user within 1s.
+                    acquired, cached_done = _try_acquire_chat_turn(user["id"], idem_key)
+                    if not acquired:
+                        self._sse_headers()
+                        cart_snap = service.view_cart(user).get("cart", {})
+                        self._sse_write("cart_update", cart_snap)
+                        stored_id, stored_preview, stored_constraints = _get_session_state(user["id"])
+                        done_payload = dict(cached_done) if cached_done else {
+                            "reply": "Already processing that request — one moment.",
+                            "outcome": "deduplicated",
+                            "tool_calls": 0,
+                            "trace": [],
+                            "latency_ms": 0,
+                            "cost_usd": 0.0,
+                            "engine": "deterministic-mcp",
+                            "pending_confirmation_id": stored_id,
+                            "pending_preview": stored_preview,
+                            "last_constraints": stored_constraints,
+                            "chips": [],
+                        }
+                        done_payload["deduplicated"] = True
+                        self._sse_write("done", done_payload)
+                        return
 
-                    # Route Genie's tool calls through the real MCP handler using the caller's token.
-                    mcp_client = MCPClient(
-                        mcp_url=f"{server_url_fn()}/mcp",
-                        bearer_token=None,
-                        direct_handler=lambda name, args: mcp_server.call_tool(user, name, args),
-                    )
-
-                    def find_rest_by_name(qname: str) -> list[dict[str, Any]]:
-                        rows = service.db.query_all(
-                            """
-                            SELECT id, name, city, cuisine, is_open
-                            FROM restaurants
-                            WHERE LOWER(name) LIKE ?
-                              AND (LOWER(name) = ? OR is_open = 1)
-                            ORDER BY (LOWER(name) = ?) DESC, (city = ?) DESC, id ASC
-                            LIMIT 5
-                            """,
-                            (f"%{qname.lower()}%", qname.lower(), qname.lower(), user["city"]),
-                        )
-                        return [
-                            {"id": r["id"], "name": r["name"], "city": r["city"], "cuisine": r["cuisine"], "is_open": bool(r["is_open"])}
-                            for r in rows
-                        ]
-
-                    agent = GenieAgent(
-                        mcp_client,
-                        user_profile=user_public(user, service.db.city_defaults()),
-                        get_preferences_fn=lambda: service.get_preferences(user),
-                        update_cart_qty_fn=lambda dish_id, qty: service.update_cart_item(user, dish_id, qty),
-                        clear_cart_fn=lambda: service.clear_cart(user),
-                        list_orders_fn=lambda: service.list_orders(user, limit=10),
-                        find_restaurant_by_name_fn=find_rest_by_name,
-                        find_close_dishes_fn=lambda kw: _find_close_dishes(service, user, kw, limit=3),
-                        tools_schema=mcp_server.tools_list,
-                    )
-
-                    self._sse_headers()
-                    latest_preview = None
-                    latest_chips: list[dict[str, str]] = []
                     final_meta: dict[str, Any] = {}
-                    final_reply = ""
-                    trace_meta: list[dict[str, Any]] = []
-                    for ev in agent.stream_turn(
-                        message,
-                        pending_confirmation_id=pending_id,
-                        pending_preview=stored_preview,
-                        last_constraints=stored_constraints,
-                        history=history,
-                    ):
-                        etype = ev["event"]
-                        edata = ev["data"]
-                        if etype == "preview":
-                            latest_preview = edata
-                        elif etype == "dish_chips":
-                            latest_chips = edata.get("chips") or []
-                        elif etype == "tool_result":
-                            trace_meta.append({
-                                "tool": edata["tool"],
-                                "ok": edata["ok"],
-                                "latency_ms": edata["latency_ms"],
-                                "error_code": edata.get("error_code"),
-                                "summary": edata.get("summary"),
-                            })
-                        elif etype == "done":
-                            final_meta = edata
-                            final_reply = edata.get("reply", "")
-                            new_cid = edata.get("pending_confirmation_id")
-                            new_prev = edata.get("pending_preview") or (latest_preview if new_cid else None)
-                            new_constraints = edata.get("last_constraints")
-                            _set_pending(user["id"], new_cid, new_prev, last_constraints=new_constraints)
-                        if not self._sse_write(etype, edata):
-                            break
+                    try:
+                        history = service.chat_history(user, limit=12)
+                        service.save_chat_message(user["id"], "user", message)
 
-                    service.save_chat_message(
-                        user["id"],
-                        "assistant",
-                        final_reply,
-                        {
-                            "trace": trace_meta,
-                            "preview": latest_preview,
-                            "chips": latest_chips,
-                            "engine": final_meta.get("engine"),
-                            "latency_ms": final_meta.get("latency_ms"),
-                            "tool_calls": final_meta.get("tool_calls"),
-                            "cost_usd": final_meta.get("cost_usd", 0.0),
-                        },
-                    )
+                        pending_id = body.get("confirmation_id")
+                        stored_id, stored_preview, stored_constraints = _get_session_state(user["id"])
+                        if pending_id is None:
+                            pending_id = stored_id
+
+                        # Route Genie's tool calls through the real MCP handler using the caller's token.
+                        mcp_client = MCPClient(
+                            mcp_url=f"{server_url_fn()}/mcp",
+                            bearer_token=None,
+                            direct_handler=lambda name, args: mcp_server.call_tool(user, name, args),
+                        )
+
+                        def find_rest_by_name(qname: str) -> list[dict[str, Any]]:
+                            rows = service.db.query_all(
+                                """
+                                SELECT id, name, city, cuisine, is_open
+                                FROM restaurants
+                                WHERE LOWER(name) LIKE ?
+                                  AND (LOWER(name) = ? OR is_open = 1)
+                                ORDER BY (LOWER(name) = ?) DESC, (city = ?) DESC, id ASC
+                                LIMIT 5
+                                """,
+                                (f"%{qname.lower()}%", qname.lower(), qname.lower(), user["city"]),
+                            )
+                            return [
+                                {"id": r["id"], "name": r["name"], "city": r["city"], "cuisine": r["cuisine"], "is_open": bool(r["is_open"])}
+                                for r in rows
+                            ]
+
+                        agent = GenieAgent(
+                            mcp_client,
+                            user_profile=user_public(user, service.db.city_defaults()),
+                            get_preferences_fn=lambda: service.get_preferences(user),
+                            update_cart_qty_fn=lambda dish_id, qty: service.update_cart_item(user, dish_id, qty),
+                            clear_cart_fn=lambda: service.clear_cart(user),
+                            list_orders_fn=lambda: service.list_orders(user, limit=10),
+                            find_restaurant_by_name_fn=find_rest_by_name,
+                            find_close_dishes_fn=lambda kw: _find_close_dishes(service, user, kw, limit=3),
+                            tools_schema=mcp_server.tools_list,
+                        )
+
+                        self._sse_headers()
+                        latest_preview = None
+                        latest_chips: list[dict[str, str]] = []
+                        final_reply = ""
+                        trace_meta: list[dict[str, Any]] = []
+                        for ev in agent.stream_turn(
+                            message,
+                            pending_confirmation_id=pending_id,
+                            pending_preview=stored_preview,
+                            last_constraints=stored_constraints,
+                            history=history,
+                        ):
+                            etype = ev["event"]
+                            edata = ev["data"]
+                            if etype == "preview":
+                                latest_preview = edata
+                            elif etype == "dish_chips":
+                                latest_chips = edata.get("chips") or []
+                            elif etype == "tool_result":
+                                trace_meta.append({
+                                    "tool": edata["tool"],
+                                    "ok": edata["ok"],
+                                    "latency_ms": edata["latency_ms"],
+                                    "error_code": edata.get("error_code"),
+                                    "summary": edata.get("summary"),
+                                })
+                            elif etype == "done":
+                                final_meta = edata
+                                final_reply = edata.get("reply", "")
+                                new_cid = edata.get("pending_confirmation_id")
+                                new_prev = edata.get("pending_preview") or (latest_preview if new_cid else None)
+                                new_constraints = edata.get("last_constraints")
+                                _set_pending(user["id"], new_cid, new_prev, last_constraints=new_constraints)
+                            if not self._sse_write(etype, edata):
+                                break
+
+                        service.save_chat_message(
+                            user["id"],
+                            "assistant",
+                            final_reply,
+                            {
+                                "trace": trace_meta,
+                                "preview": latest_preview,
+                                "chips": latest_chips,
+                                "engine": final_meta.get("engine"),
+                                "latency_ms": final_meta.get("latency_ms"),
+                                "tool_calls": final_meta.get("tool_calls"),
+                                "cost_usd": final_meta.get("cost_usd", 0.0),
+                            },
+                        )
+                    finally:
+                        _release_chat_turn(user["id"], idem_key, final_meta or None)
                     return
 
                 self._send_json(404, error_envelope("INVALID_ARGUMENT", f"Unknown endpoint POST {path}"))

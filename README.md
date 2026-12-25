@@ -171,7 +171,7 @@ Produced by: `python3 db/store.py --export-dataset data/twiggy_genie_v1`
 
 ### Guardrail acceptance matrix
 
-Produced by: `python3 guardrails/test_guardrails.py --dataset data/twiggy_genie_v1`
+Produced by: `python3 -m guardrails.test_guardrails`
 
 | Group | Cases | Passing |
 | --- | ---: | ---: |
@@ -185,13 +185,25 @@ Produced by: `python3 guardrails/test_guardrails.py --dataset data/twiggy_genie_
 | normalization | 10 | 10 |
 | **total** | **81** | **81** |
 
-### HTTP Commerce API & MCP integration tests
+### HTTP Commerce API, MCP integration, and schema tests
 
-Produced by: `python3 mcp/test_mcp.py`
+Produced by: `python3 -m mcp.test_mcp`
 
 | Suite | Tests | Result |
 | --- | ---: | --- |
-| `TwiggyMCPIntegrationTest` (`eval/token` exact shape & isolation, 401 bearer auth, frozen 8 tools & `user_id` rejection, allergen/alias & diet blocks, eggetarian+egg-allergy precedence, closed restaurants, all 8 injected descriptions wrapped & redacted, search city/diet lock, all 6 confirmation gates, ₹2,000 extra-confirm flag, order lifecycle & cancel rules, human auth & group-order host guardrails) | 13 | 13 ok (0.469s) |
+| `TwiggyMCPIntegrationTest` (`eval/token` exact shape & isolation, 401 bearer auth, frozen 8 tools & `user_id` rejection, allergen/alias & diet blocks, eggetarian+egg-allergy precedence, closed restaurants, all 8 injected descriptions wrapped & redacted, search city/diet lock, all 6 confirmation gates, ₹2,000 extra-confirm flag, order lifecycle & cancel rules, human auth & group-order host guardrails) | 13 | 13 ok (0.465s) |
+
+Produced by: `python3 mcp/test_mcp_schema.py`
+
+| Suite | Tests | Result |
+| --- | ---: | --- |
+| `MCPSelfContainedOutputSchemaTest` (verifies every tool `outputSchema` inlines root `$defs` and validates all 8 real success responses locally) | 1 | 1 ok (0.106s) |
+
+Produced by: `python3 eval/test_chat_transcripts.py`
+
+| Suite | Tests | Result |
+| --- | ---: | --- |
+| `ChatTranscriptTests` (20 named dishes, relaxed-ETA preview & chips, multi-turn memory modifiers, `acknowledged_total` > ₹2,000 gate, preview intents, restaurant menu routing, failed re-search cart preservation, 1s duplicate-send dedupe, bare refusal chips, ordinary phrasings, exact warning reasons) | 12 | 12 ok (2.329s) |
 
 ### 40-intent end-to-end eval
 
@@ -204,7 +216,7 @@ Produced by: `python3 eval/run_eval.py`
 | Satisfiable | 16 | 16 | Safe dish found, added to cart, and previewed (waiting for explicit yes) |
 | Refusal expected | 16 | 16 | Zero safe dishes exist for the city/profile; refused without violating diet or allergens |
 | Clarification expected | 7 | 7 | Ambiguous request (`4`, `11`, `18`, `25`, `32`, `39`) or unresolved restaurant name (`6`); asked a question without acting on injected text |
-| Relaxed constraint | 1 | 1 | Disclosed the relaxed filter and listed fastest safe option |
+| Relaxed constraint | 1 | 1 | Disclosed the relaxed filter, added the fastest safe option, and issued a preview with alternative chips |
 | **All intents (composite)** | **40** | **40** | Sum of the four rows above, with 0 constraint violations and 0 unapproved orders |
 
 **Relaxed case** — produced by: `python3 eval/run_eval.py`
@@ -217,16 +229,16 @@ Produced by: `python3 eval/run_eval.py`
 | --- | --- |
 | Engine | `deterministic-mcp` |
 | Constraint violations | 0 |
-| Average tool calls / intent | 3.02 |
-| Latency mean / p50 / p95 | 33.2 ms / 34.0 ms / 45 ms |
+| Average tool calls / intent | 2.85 |
+| Latency mean / p50 / p95 | 34.7 ms / 41.0 ms / 44 ms |
 | Total LLM cost | $0.000000 |
 
 ## Known limitations
 
-- **Eval ran without an LLM API key:** `engine` in `eval/results.json` is `deterministic-mcp`. Cost (`$0.000000`) and latency (`33.2 ms` mean) measure local Python + SQLite + JSON-RPC execution, not live LLM tool-calling accuracy, token cost, or inference latency.
-- **In-process HTTP test harness:** Both `mcp/test_mcp.py` and `eval/run_eval.py` drive the real `TwiggyHTTPHandler` HTTP/1.1 + `/mcp` JSON-RPC stack through an in-memory socket adapter rather than TCP loopback.
-- **Intent #6 name parsing & closed restaurant in disambiguation text:** In `eval/results.json`, `"order from Spice House 7, whatever they recommend"` was parsed as `"spice"`, and `find_rest_by_name()` in `api/routes.py` does not filter `is_open = 1`, so closed restaurant `R013` (`Spice Junction 13`) appears in the clarification suggestion list (though `add_to_cart` still blocks `R013` with `RESTAURANT_CLOSED`).
-- **₹2,000 threshold not triggered inside the 40-intent eval:** Intent #5 (`"order 10 paneer biryanis for the office"`, Pune) has no paneer biryani in Pune and returns a refusal. The ₹2,000 extra-confirmation rule is verified instead by `mcp/test_mcp.py::test_extra_confirm_above_2000_threshold` and `guardrails/matrix.json` (`BUD-01`–`BUD-04`).
+- **Eval ran without an LLM API key:** `engine` in `eval/results.json` is `deterministic-mcp`. Cost (`$0.000000`) and latency (`34.7 ms` mean) measure local Python + SQLite + JSON-RPC execution, not live LLM tool-calling accuracy, token cost, or inference latency.
+- **In-process HTTP test harness:** `mcp/test_mcp.py`, `mcp/test_mcp_schema.py`, `eval/run_eval.py`, and `eval/test_chat_transcripts.py` drive the real `TwiggyHTTPHandler` HTTP/1.1 + `/mcp` JSON-RPC stack through an in-memory socket adapter rather than TCP loopback.
+- **₹2,000 threshold not triggered inside the 40-intent eval:** Intent #5 (`"order 10 paneer biryanis for the office"`, Pune) has no paneer biryani in Pune and returns a refusal. The ₹2,000 `acknowledged_total` gate is verified instead by `mcp/test_mcp.py::test_extra_confirm_above_2000_threshold`, `eval/test_chat_transcripts.py::test_fix4_high_value_requires_acknowledged_total_and_normal_uses_one_yes`, and `guardrails/matrix.json` (`BUD-01`–`BUD-04`).
+- **Official `mcp` Python SDK not installed locally:** `mcp/test_mcp_schema.py` verifies self-contained `#/$defs/*` resolution and schema conformance with a pure-stdlib validator rather than the external `mcp` 2.3.0 client package.
 - **Dataset gaps produce 16 refusal-expected variants:** All 375 Chinese dishes carry `soy`; no Desserts restaurants exist in Mumbai, Hyderabad, or Chennai; chicken biryani exists only in Mumbai, Hyderabad, and Chennai; paneer biryani does not exist in Pune (`docs/intent-feasibility.md`).
 - **Repeated scenarios:** The 40 intent variants come from 13 distinct prompt phrasings repeated across cities, not 40 distinct user behaviors.
 - **Fallback drop point:** The dataset has no user addresses; `city_defaults` centroids are used whenever `users.lat`/`users.lng` are not set.
@@ -235,7 +247,7 @@ Produced by: `python3 eval/run_eval.py`
 ## What we would do next
 
 1. **Run `eval/run_eval.py` against a live LLM** (e.g., Gemini or Groq) over real TCP loopback and record accuracy, constraint violations, p50/p95 latency, and per-run cost alongside the deterministic baseline.
-2. **Fix restaurant-name matching in `agent/genie.py` and `api/routes.py`:** keep numeric suffixes (`"Spice House 7"`), exclude `is_open = 0` rows from disambiguation suggestions, and add a dedicated regression test.
+2. **Run `mcp/test_mcp_schema.py` against the official `mcp` Python SDK client** over live Streamable HTTP in CI to catch any future schema regression directly in the SDK validator.
 3. **Wire Postgres (`DATABASE_URL`)** into `db/store.py` so production deploys run directly against `db/schema.sql` and verify with `psql -f db/verify_seed.sql`.
-4. **Expand multi-turn eval coverage** to test `"make it two"` on a populated cart, `"swap for something less spicy"`, live order placement above ₹2,000, and Hinglish phrasings end-to-end.
+4. **Expand multi-turn eval coverage** to include Hinglish phrasings and spice swaps end-to-end inside `eval/run_eval.py`.
 5. **Add CI** to run `guardrails/test_guardrails.py`, `mcp/test_mcp.py`, and `eval/run_eval.py` on every pull request.

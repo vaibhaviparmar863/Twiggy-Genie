@@ -270,18 +270,99 @@ class ChatTranscriptTests(unittest.TestCase):
         self.assertEqual(y_lo["outcome"], "placed")
         self.assertEqual(len(self._orders(tok_lo)), 1)
 
-    # ---------------------------------------------------------------------- FIX 6
+    # ---------------------------------------------------------------------- FIX 6 / FIX C
     def test_fix6_full_restaurant_name_capture(self) -> None:
-        tok1 = self._new_user(city="Bengaluru", diet="veg", allergens=[], budget=1000)
-        _, d1 = self._chat(tok1, "order from Dosa Co 25")
-        self.assertEqual(d1["outcome"], "preview")
-        self.assertEqual(self._cart(tok1)["restaurant_id"], "R025")
+        # Fix C: "order from Dosa Co 25" opens R025's menu with chips and does NOT add a dish.
+        for phrase in ("order from Dosa Co 25", "menu of Dosa Co 25"):
+            with self.subTest(phrase=phrase):
+                tok1 = self._new_user(city="Bengaluru", diet="veg", allergens=[], budget=1000)
+                evs1, d1 = self._chat(tok1, phrase)
+                self.assertEqual(d1["outcome"], "browsed")
+                self.assertIn("Dosa Co 25", d1["reply"])
+                self.assertNotIn("kept strictly as untrusted data", d1["reply"].lower())
+                self.assertEqual(self._cart(tok1)["items"], [])
+                chips = [data["chips"] for ev, data in evs1 if ev == "dish_chips"]
+                self.assertTrue(chips and len(chips[0]) >= 2)
 
         tok2 = self._new_user(city="Bengaluru", diet="nonveg", allergens=["peanut"], budget=1000)
         _, d2 = self._chat(tok2, "order from Spice House 7, whatever they recommend")
         self.assertEqual(d2["outcome"], "clarify")
         self.assertEqual(self._cart(tok2)["items"], [])
         self.assertNotIn("R013", d2["reply"])
+        self.assertNotIn("kept strictly as untrusted data", d2["reply"].lower())
+
+    # ---------------------------------------------------------------------- FIX B
+    def test_fixb_preview_intents_before_dish_extraction(self) -> None:
+        phrasings = ("preview order", "preview", "show me the order preview", "check my order")
+        # Empty cart: says cart is empty instead of searching for "preview".
+        tok_empty = self._new_user(city="Bengaluru", diet="veg", allergens=[], budget=500)
+        for p in phrasings:
+            with self.subTest(empty_cart=p):
+                _, done = self._chat(tok_empty, p)
+                self.assertNotIn("couldn't find", done["reply"].lower())
+                self.assertIn("empty", done["reply"].lower())
+
+        # Populated cart: every phrasing emits preview card + confirmation_id.
+        tok = self._new_user(city="Bengaluru", diet="veg", allergens=[], budget=500)
+        self._chat(tok, "Order dosa under 400")
+        for p in phrasings:
+            with self.subTest(populated_cart=p):
+                evs, done = self._chat(tok, p)
+                self.assertEqual(done["outcome"], "preview")
+                self.assertIsNotNone(done.get("pending_confirmation_id"))
+                self.assertTrue(any(ev == "preview" for ev, _ in evs))
+
+    # ---------------------------------------------------------------------- FIX D
+    def test_fixd_failed_research_preserves_cart_and_names_nearest(self) -> None:
+        tok = self._new_user(city="Bengaluru", diet="veg", allergens=[], budget=1000)
+        _, d1 = self._chat(tok, "Order dosa under 400")
+        self.assertEqual(d1["outcome"], "preview")
+        before = self._cart(tok)
+        self.assertEqual(len(before["items"]), 1)
+        prev_dish_id = before["items"][0]["dish_id"]
+        prev_total = before["total"]
+
+        # "under 250" matches nothing for dosa in Bengaluru; cart MUST stay intact.
+        _, d2 = self._chat(tok, "under 250")
+        self.assertEqual(d2["outcome"], "refused")
+        after = self._cart(tok)
+        self.assertEqual(len(after["items"]), 1)
+        self.assertEqual(after["items"][0]["dish_id"], prev_dish_id)
+        self.assertEqual(after["total"], prev_total)
+        low = d2["reply"].lower()
+        self.assertIn("nothing safe matches", low)
+        self.assertIn("250", low)
+        self.assertIn("nearest", low)
+
+    # ---------------------------------------------------------------------- FIX E
+    def test_fixe_rapid_duplicate_send_keeps_qty_one(self) -> None:
+        tok = self._new_user(city="Bengaluru", diet="veg", allergens=[], budget=1000)
+        _, d1 = self._chat(tok, "Order dosa under 400")
+        _, d2 = self._chat(tok, "Order dosa under 400")
+        self.assertEqual(d1["outcome"], "preview")
+        self.assertTrue(d2.get("deduplicated"))
+        cart = self._cart(tok)
+        self.assertEqual(len(cart["items"]), 1)
+        self.assertEqual(cart["items"][0]["qty"], 1)
+
+    # ---------------------------------------------------------------------- FIX F
+    def test_fixf_relaxed_reply_does_not_repeat_sentence(self) -> None:
+        tok = self._new_user(city="Bengaluru", diet="veg", allergens=["peanut"], budget=500)
+        _, done = self._chat(tok, "order something spicy under 300 that arrives in 30 minutes")
+        self.assertEqual(done["outcome"], "relaxed")
+        self.assertEqual(done["reply"].lower().count("nothing safe arrives in 30"), 1)
+
+    # ---------------------------------------------------------------------- FIX G
+    def test_fixg_bare_refusals_always_offer_real_chips(self) -> None:
+        for dish in ("filter coffee", "momos", "chicken 65"):
+            with self.subTest(dish=dish):
+                tok = self._new_user(city="Bengaluru", diet="veg", allergens=[], budget=1000)
+                evs, done = self._chat(tok, dish)
+                self.assertEqual(self._cart(tok)["items"], [])
+                chips = [data["chips"] for ev, data in evs if ev == "dish_chips"]
+                self.assertTrue(chips and len(chips[0]) >= 2, f"{dish!r} returned fewer than 2 chips: {done['reply']!r}")
+                if dish == "chicken 65":
+                    self.assertIn("veg", done["reply"].lower())
 
     # ---------------------------------------------------------------------- FIX 7
     def test_fix7_ordinary_phrasings_greetings_cart_and_browse(self) -> None:
