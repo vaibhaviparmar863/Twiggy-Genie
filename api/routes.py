@@ -715,6 +715,13 @@ def make_handler(service: TwiggyService, mcp_server: TwiggyMCPServer, server_url
                                 for r in rows
                             ]
 
+                        protected_names = [
+                            r["name"]
+                            for r in service.db.query_all(
+                                "SELECT DISTINCT name FROM dishes UNION SELECT DISTINCT name FROM restaurants"
+                            )
+                        ]
+
                         agent = GenieAgent(
                             mcp_client,
                             user_profile=user_public(user, service.db.city_defaults()),
@@ -724,6 +731,7 @@ def make_handler(service: TwiggyService, mcp_server: TwiggyMCPServer, server_url
                             list_orders_fn=lambda: service.list_orders(user, limit=10),
                             find_restaurant_by_name_fn=find_rest_by_name,
                             find_close_dishes_fn=lambda kw: _find_close_dishes(service, user, kw, limit=3),
+                            protected_names=protected_names,
                             tools_schema=mcp_server.tools_list,
                         )
 

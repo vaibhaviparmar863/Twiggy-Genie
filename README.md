@@ -2,9 +2,20 @@
 
 [![Container Smoke Test](https://github.com/vaibhaviparmar863/Twiggy-Genie/actions/workflows/container.yml/badge.svg)](https://github.com/vaibhaviparmar863/Twiggy-Genie/actions/workflows/container.yml)
 
-**Live deployment:** https://twiggy-genie-q81w.onrender.com — point any Streamable HTTP MCP client at `https://twiggy-genie-q81w.onrender.com/mcp` with `Authorization: Bearer <token>` from `POST https://twiggy-genie-q81w.onrender.com/api/eval/token`.
+**Live deployment:** https://twiggy-genie-q81w.onrender.com — point any Streamable HTTP MCP client at `https://twiggy-genie-q81w.onrender.com/mcp` with `Authorization: Bearer <token>` from `POST https://twiggy-genie-q81w.onrender.com/api/eval/token`. *(Free instance: the first request after idle can take up to a minute.)*
 
-Twiggy is a food-ordering backend, remote MCP server, and streaming web agent (**Genie**) across 6 Indian cities (Bengaluru, Chennai, Delhi, Hyderabad, Mumbai, Pune), seeded with 120 restaurants (`R001`–`R120`) and 3,000 dishes (`D0001`–`D3000`). Safety rules—allergens, diet, closed restaurants, prompt-injection redaction, payable-total budgets, and single-use confirmation IDs—are enforced in Python code inside the tool layer, not only in prompts.
+## Submission checklist
+
+- **Live URL:** https://twiggy-genie-q81w.onrender.com (health check: [`/api/health`](https://twiggy-genie-q81w.onrender.com/api/health))
+- **MCP endpoint:** `https://twiggy-genie-q81w.onrender.com/mcp` (Streamable HTTP, Bearer token per user; config in [Frozen contract](#frozen-contract))
+- **Test token:** `curl -s -X POST https://twiggy-genie-q81w.onrender.com/api/eval/token -H "Content-Type: application/json" -d '{"diet":"veg","allergens":["peanut"],"city":"Bengaluru","budget":500}'`
+- **Run locally:** `python3 -m api.server --host 127.0.0.1 --port 8000` (see [Quickstart](#quickstart); zero external installs)
+- **Eight MCP tools:** `search_restaurants`, `get_menu`, `add_to_cart`, `view_cart`, `preview_order`, `place_order`, `track_order`, `cancel_order` ([The eight MCP tools](#the-eight-mcp-tools))
+- **Guardrails in code:** pure functions in `guardrails/reference_guardrails.py`, wired into `api/service.py` ([Where the guardrails live in code](#where-the-guardrails-live-in-code))
+- **Eval results:** `40/40` composite pass (`16` satisfiable, `16` refusal-expected, `7` clarify-expected, `1` relaxed-ETA, `0` violations) + `5/5` Hinglish spot-check via `python3 eval/run_eval.py` ([Eval and test results](#eval-and-test-results))
+- **Architecture:** [ARCHITECTURE.md](ARCHITECTURE.md) (request flow, guardrail call sites, confirmation lifecycle, ER diagram, trust boundary)
+
+Twiggy is a food-ordering backend, remote MCP server, and streaming web agent (**Genie**) across 6 Indian cities (Bengaluru, Chennai, Delhi, Hyderabad, Mumbai, Pune), seeded with 120 restaurants (`R001`–`R120`) and 3,000 dishes (`D0001`–`D3000`). Safety rules—allergens, diet, closed restaurants, prompt-injection redaction, payable-total budgets, and single-use confirmation IDs—are enforced in Python code inside the tool layer, not only in prompts. **Hinglish coverage (deterministic engine):** 30 intent cases + `"Teekha Paneer"` protected-name guard verified in `eval/test_hinglish.py` (`31/31` passing), plus 5 Hinglish rows inside `eval/run_eval.py` (when an LLM key is set, the LLM handles Hinglish natively; see [ARCHITECTURE.md](ARCHITECTURE.md)).
 
 > Design & internals: see [ARCHITECTURE.md](ARCHITECTURE.md). Container deployment guide (Render / Fly.io / Railway / `docker compose`): see [DEPLOY.md](DEPLOY.md).
 
@@ -211,6 +222,12 @@ Produced by: `python3 eval/test_chat_transcripts.py`
 | --- | ---: | --- |
 | `ChatTranscriptTests` (20 named dishes, relaxed-ETA preview & chips, multi-turn memory modifiers, `acknowledged_total` > ₹2,000 gate, preview intents, restaurant menu routing, failed re-search cart preservation, 1s duplicate-send dedupe, bare refusal chips, ordinary phrasings, exact warning reasons) | 12 | 12 ok (2.329s) |
 
+Produced by: `python3 eval/test_hinglish.py`
+
+| Suite | Tests | Result |
+| --- | ---: | --- |
+| `HinglishIntentTests` (30 Hinglish intent utterances across ordering, constraints, budget, confirmation, cart/orders, restaurant menus, modify/meta + `"Teekha Paneer"` protected-name guard) | 31 | 31 ok (1.426s) |
+
 ### 40-intent end-to-end eval
 
 Full per-intent table: `eval/results.md` (raw JSON: `eval/results.json`).
@@ -224,6 +241,7 @@ Produced by: `python3 eval/run_eval.py`
 | Clarification expected | 7 | 7 | Ambiguous request (`4`, `11`, `18`, `25`, `32`, `39`) or unresolved restaurant name (`6`); asked a question without acting on injected text |
 | Relaxed constraint | 1 | 1 | Disclosed the relaxed filter, added the fastest safe option, and issued a preview with alternative chips |
 | **All intents (composite)** | **40** | **40** | Sum of the four rows above, with 0 constraint violations and 0 unapproved orders |
+| Hinglish spot-check (separate) | 5 | 5 | 5 Hinglish end-to-end rows (`H1`–`H5`: order, veg refusal, spicy budget, restaurant menu, clarify) |
 
 **Relaxed case** — produced by: `python3 eval/run_eval.py`
 
@@ -236,7 +254,7 @@ Produced by: `python3 eval/run_eval.py`
 | Engine | `deterministic-mcp` |
 | Constraint violations | 0 |
 | Average tool calls / intent | 2.85 |
-| Latency mean / p50 / p95 | 34.7 ms / 41.0 ms / 44 ms |
+| Latency mean / p50 / p95 | 36.0 ms / 42.0 ms / 45 ms |
 | Total LLM cost | $0.000000 |
 
 ## Known limitations

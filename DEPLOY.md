@@ -2,6 +2,18 @@
 
 **Live deployment:** https://twiggy-genie-q81w.onrender.com (deployed from [render.yaml](render.yaml) on Render's free Docker tier; verified `/api/health`, `/`, `/favicon.ico`, `/favicon.svg`, `POST /api/eval/token`, and `POST /mcp`).
 
+> **Cold-start note:** This service runs on Render's free instance, which sleeps after ~15 minutes of inactivity; the first request after idle can take **30–60 seconds**.
+
+## Keep-warm pinger (optional)
+
+`.github/workflows/keepwarm.yml` pings `/api/health` every 10 minutes and fails soft (never turns CI red while waking up). To enable it:
+
+1. In GitHub, open **Settings → Secrets and variables → Actions → Variables**.
+2. Add repository variable **`TWIGGY_LIVE_URL`** = `https://twiggy-genie-q81w.onrender.com`.
+3. Optionally trigger **Actions → Keep Render Warm → Run workflow** once to verify it succeeds.
+
+Manual alternative (if you prefer an external pinger): point UptimeRobot or `cron-job.org` at `https://twiggy-genie-q81w.onrender.com/api/health` every 10 minutes (`GET`, 60s timeout).
+
 ## Required environment variables
 
 | Variable | Value | Notes |

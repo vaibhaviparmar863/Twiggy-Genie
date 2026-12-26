@@ -23,24 +23,82 @@ from typing import Any, Callable, Iterator
 
 from guardrails.reference_guardrails import needs_clarification, parse_constraints
 
-# Lightweight Hinglish normalizer for better natural-language intent extraction.
+# Hinglish normalizer for deterministic intent extraction (whole-word regexes).
+# Multi-word phrases run before single-word rules; protected dish/restaurant names
+# from the catalog are masked before substitution so e.g. "Teekha Paneer" stays intact.
+_HINDI_FOOD_LOOKAHEAD = r"(?:biryani|dosa|idli|rice|curry|roll|thali|noodles|brownie|paneer|paratha|vada|upma|khichdi|chaat|bhature|chole|pav|bhaji|dal|sambar|soup|salad|kebab|plate|dish|item)"
+
 _HINGLISH_REPLACEMENTS: list[tuple[re.Pattern[str], str]] = [
-    (re.compile(r"\bteekha\b|\btikha\b|\bchatpata\b", re.I), "spicy"),
-    (re.compile(r"\bmeetha\b|\bmitha\b|\bdesert\b", re.I), "dessert"),
-    (re.compile(r"\bnashta\b", re.I), "breakfast"),
-    (re.compile(r"\bke andar\b|\btak\b|\bse kam\b", re.I), "under"),
-    (re.compile(r"\bbina\b", re.I), "without"),
-    (re.compile(r"\bdo\s+plate\b|\bdo\s+(?=biryani|dosa|idli|rice|curry|roll|thali|noodles|brownie)", re.I), "2 "),
-    (re.compile(r"\bteen\s+(?=biryani|dosa|idli|rice|curry|roll|thali|noodles|brownie)", re.I), "3 "),
-    (re.compile(r"\bek\s+(?=biryani|dosa|idli|rice|curry|roll|thali|noodles|brownie)", re.I), "1 "),
-    (re.compile(r"\b(\d{2,5})\s*(?:rupaye|rupees|rs|inr)?\s+under\b", re.I), r"under ₹\1"),
+    # Multi-word number + currency + budget patterns first.
+    (re.compile(r"\bek\s+sau\b", re.I), "100"),
+    (re.compile(r"\bdo\s+sau\b", re.I), "200"),
+    (re.compile(r"\bteen\s+sau\b", re.I), "300"),
+    (re.compile(r"\bchar\s+sau\b", re.I), "400"),
+    (re.compile(r"\bpaanch\s+sau\b", re.I), "500"),
+    (re.compile(r"\b(\d{2,5})\s*(?:rupaye|rupees|rs|inr)?\s+(?:ke\s+andar|tak|se\s+kam|me|mein|under)\b", re.I), r"under ₹\1"),
     (re.compile(r"\b(\d{1,3})\s*(?:min|mins|minute|minutes)\s+mein\b", re.I), r"in \1 minutes"),
-    (re.compile(r"\bmangao\b|\blao\b|\bbhejo\b|\bmangwana hai\b|\border karo\b", re.I), "order"),
-    (re.compile(r"\bkuch achha\b|\bkuch accha\b|\bkuch tasty\b", re.I), "something nice"),
-    (re.compile(r"\bhaan\b|\bha ji\b|\bhanji\b|\btheek hai\b|\bthik hai\b|\bpakka\b|\bkar do\b", re.I), "yes"),
-    (re.compile(r"\bnahi\b|\bnahin\b|\bmat karo\b|\bruko\b", re.I), "no"),
-    (re.compile(r"\bkam spicy\b|\bthoda mild\b|\bmild wala\b", re.I), "less spicy"),
-    (re.compile(r"\bmera order kaha hai\b|\border kahan hai\b", re.I), "track my order"),
+
+    # Multi-word intents.
+    (re.compile(r"\border\s+cancel\s+kar\s+do\b|\bcancel\s+kar\s+do\b", re.I), "cancel my order"),
+    (re.compile(r"\bmera\s+order\s+kaha\s+hai\b|\border\s+kahan\s+hai\b|\border\s+kab\s+aayega\b", re.I), "track my order"),
+    (re.compile(r"\bmera\s+cart\s+dikhao\b|\bcart\s+me\s+kya\s+hai\b|\bcart\s+mein\s+kya\s+hai\b", re.I), "view my cart"),
+    (re.compile(r"\b([a-z0-9_][a-z0-9_'&\s-]{1,45}?)\s+ka\s+menu(?:\s+dikhao)?\b", re.I), r"menu of \1"),
+    (re.compile(r"\b([a-z0-9_][a-z0-9_'&\s-]{1,45}?)\s+se\s+(?:mangao|lao|bhejo|order\s+karo)\b", re.I), r"order from \1"),
+    (re.compile(r"\bdo\s+kar\s+do\b", re.I), "make it two"),
+    (re.compile(r"\bthoda\s+kam\s+karo\b", re.I), "reduce qty"),
+    (re.compile(r"\b(?:kam\s+teekha|kam\s+spicy|thoda\s+mild|mild\s+wala|jyada\s+teekha\s+nahi|zyada\s+teekha\s+nahi)\b", re.I), "less spicy"),
+    (re.compile(r"\b(?:bina\s+pyaz\s+wala|bina\s+pyaaz\s+wala|bina\s+pyaz|bina\s+pyaaz)\b", re.I), "no onion jain"),
+    (re.compile(r"\bsasta\s+me\b|\bsasti\s+me\b|\bsasta\s+wala\b|\bsasta\b|\bsasti\b", re.I), "cheaper"),
+    (re.compile(r"\bmehenga\b", re.I), "expensive"),
+    (re.compile(r"\b(?:nahi\s+abhi\s+nahi|abhi\s+nahi)\b", re.I), "no not now"),
+    (re.compile(r"\b(?:haan\s+confirm\s+karo|haan\s+kar\s+do|theek\s+hai\s+place\s+karo|thik\s+hai\s+place\s+karo|haan\s+place\s+karo)\b", re.I), "yes confirm"),
+    (re.compile(r"\b(?:kuch\s+achha|kuch\s+accha|kuch\s+tasty)\b", re.I), "something nice"),
+    (re.compile(r"\bjain\s+khana\b", re.I), "jain food browse"),
+    (re.compile(r"\b(?:kya\s+milega|kuch)\b", re.I), "something"),
+    (re.compile(r"\bke\s+saath\b", re.I), "with"),
+    (re.compile(r"\bke\s+andar\b|\btak\b|\bse\s+kam\b", re.I), "under"),
+
+    # Plate quantities (run before generic single-word numbers).
+    (re.compile(r"\bek\s+plate\b", re.I), "1"),
+    (re.compile(r"\bdo\s+plate\b", re.I), "2"),
+    (re.compile(r"\bteen\s+plate\b", re.I), "3"),
+
+    # Hindi numbers before food nouns (lookahead keeps verb "do" intact).
+    (re.compile(rf"\bek\s+(?={_HINDI_FOOD_LOOKAHEAD})", re.I), "1 "),
+    (re.compile(rf"\bdo\s+(?={_HINDI_FOOD_LOOKAHEAD})", re.I), "2 "),
+    (re.compile(rf"\bteen\s+(?={_HINDI_FOOD_LOOKAHEAD})", re.I), "3 "),
+    (re.compile(rf"\bchar\s+(?={_HINDI_FOOD_LOOKAHEAD})", re.I), "4 "),
+    (re.compile(rf"\bpaanch\s+(?={_HINDI_FOOD_LOOKAHEAD})", re.I), "5 "),
+    (re.compile(rf"\bchhe\s+(?={_HINDI_FOOD_LOOKAHEAD})", re.I), "6 "),
+    (re.compile(rf"\bsaat\s+(?={_HINDI_FOOD_LOOKAHEAD})", re.I), "7 "),
+    (re.compile(rf"\baath\s+(?={_HINDI_FOOD_LOOKAHEAD})", re.I), "8 "),
+    (re.compile(rf"\bnau\s+(?={_HINDI_FOOD_LOOKAHEAD})", re.I), "9 "),
+    (re.compile(rf"\bdas\s+(?={_HINDI_FOOD_LOOKAHEAD})", re.I), "10 "),
+    (re.compile(rf"\bbees\s+(?={_HINDI_FOOD_LOOKAHEAD})", re.I), "20 "),
+    (re.compile(r"\bsau\b", re.I), "100"),
+
+    # Single-word vocabulary.
+    (re.compile(r"\b(?:teekha|tikha|chatpata|mirchi)\b", re.I), "spicy"),
+    (re.compile(r"\b(?:meetha|mitha|desert)\b", re.I), "dessert"),
+    (re.compile(r"\bnashta\b", re.I), "breakfast"),
+    (re.compile(r"\bbina\b", re.I), "without"),
+    (re.compile(r"\b(?:pyaz|pyaaz)\b", re.I), "onion"),
+    (re.compile(r"\b(?:chahiye|chaiye)\b", re.I), "want"),
+    (re.compile(r"\bde\s+do\b", re.I), "order"),
+    (re.compile(r"\bdikhao\b", re.I), "show"),
+    (re.compile(r"\bkitna\b", re.I), "how much"),
+    (re.compile(r"\b(?:jyada|zyada)\b", re.I), "very"),
+    (re.compile(r"\bkam\b", re.I), "less"),
+    (re.compile(r"\b(?:mangao|lao|bhejo|mangwana\s+hai|order\s+karo)\b", re.I), "order"),
+    (re.compile(r"\b(?:haan|ha\s+ji|hanji|theek\s+hai|thik\s+hai|pakka|kar\s+do)\b", re.I), "yes"),
+    (re.compile(r"\b(?:nahi|nahin|mat\s+karo|ruko)\b", re.I), "no"),
+    (re.compile(r"\b(?:wala|wali)\b", re.I), ""),
+    (re.compile(r"\b(?:ka|ki|ke)\b", re.I), "of"),
+    (re.compile(r"\bse\b", re.I), "from"),
+    # Rewrite "mein" unconditionally, and "me" only after postposition nouns so
+    # English pronouns ("show me", "tell me", "get me") stay untouched.
+    (re.compile(r"\bmein\b", re.I), "in"),
+    (re.compile(r"\b(cart|bill|order|menu|dish|total|budget|office|ghar|rupaye|sau|dosa|idli|biryani|paneer)\s+me\b", re.I), r"\1 in"),
 ]
 
 _YES_RE = re.compile(r"^\s*(yes|yep|yeah|confirm|go ahead|place it|place the order|place order|book it|ok confirm|approve|sure|proceed)\b", re.I)
@@ -96,11 +154,30 @@ _LLM_COST_PER_M = {
 }
 
 
-def normalize_hinglish(text: str) -> str:
+def normalize_hinglish(text: str, protected_names: list[str] | set[str] | tuple[str, ...] | None = None) -> str:
+    """Normalise Hinglish phrases while preserving known dish and restaurant names verbatim."""
     out = text or ""
+    placeholders: dict[str, str] = {}
+    if protected_names:
+        # Mask longest names first so partial overlaps don't split a dish/restaurant name.
+        candidates = sorted({n.strip() for n in protected_names if n and len(n.strip()) >= 3}, key=len, reverse=True)
+        for name in candidates:
+            if name.lower() not in out.lower():
+                continue
+            pat = re.compile(rf"\b{re.escape(name)}\b", re.I)
+
+            def _mask(match: re.Match[str]) -> str:
+                token = f"__TWIGGY_PROT_{len(placeholders)}__"
+                placeholders[token] = match.group(0)
+                return token
+
+            out = pat.sub(_mask, out)
+
     for pat, repl in _HINGLISH_REPLACEMENTS:
         out = pat.sub(repl, out)
-    # Normalize patterns like "under 400" when preceded by Hinglish phrasing.
+    # Restore any masked dish or restaurant names verbatim.
+    for token, original in placeholders.items():
+        out = out.replace(token, original)
     return re.sub(r"\s+", " ", out).strip()
 
 
@@ -240,6 +317,7 @@ class GenieAgent:
         list_orders_fn: Callable[[], list[dict[str, Any]]] | None = None,
         find_restaurant_by_name_fn: Callable[[str], list[dict[str, Any]]] | None = None,
         find_close_dishes_fn: Callable[[str], list[dict[str, Any]]] | None = None,
+        protected_names: list[str] | set[str] | tuple[str, ...] | None = None,
         tools_schema: list[dict[str, Any]] | None = None,
     ):
         self.mcp = mcp_client
@@ -250,6 +328,7 @@ class GenieAgent:
         self.list_orders_fn = list_orders_fn
         self.find_restaurant_by_name_fn = find_restaurant_by_name_fn
         self.find_close_dishes_fn = find_close_dishes_fn
+        self.protected_names = protected_names
         self.tools_schema = tools_schema or []
         self.provider = _detect_llm_provider()
 
@@ -529,7 +608,7 @@ class GenieAgent:
         history: list[dict[str, Any]] | None = None,
         last_constraints: dict[str, Any] | None = None,
     ) -> Iterator[dict[str, Any]]:
-        norm = normalize_hinglish(raw_msg)
+        norm = normalize_hinglish(raw_msg, protected_names=self.protected_names)
         lower = norm.lower()
         new_conf_id = pending_confirmation_id
         outcome = "acted"
@@ -714,6 +793,100 @@ class GenieAgent:
                 chips=chips,
             )
             return
+
+        # 2d. Jain / no-onion browse ("jain khana chahiye", "bina pyaz wala"): suggests strictly jain_friendly dishes, adds nothing.
+        if "no onion jain" in lower or "jain food browse" in lower:
+            search_res, s_err, s_evs = self._run_tool("search_restaurants", {"limit": 12}, trace)
+            for ev in s_evs:
+                yield ev
+            if s_err:
+                yield from finish(f"Couldn't load Jain-friendly options: {_summarize_error(search_res)}", "refused", new_conf_id)
+                return
+            jain_picks: list[tuple[dict[str, Any], dict[str, Any]]] = []
+            seen_d: set[str] = set()
+            for r in search_res.get("results", []):
+                for d in r.get("matching_dishes", []):
+                    if d.get("jain_friendly") and d["dish_id"] not in seen_d:
+                        seen_d.add(d["dish_id"])
+                        jain_picks.append((r, d))
+            if not jain_picks:
+                yield from finish(f"I couldn't find any Jain-friendly (no onion/garlic) safe dishes in **{self.profile.get('city')}** right now.", "clarify", new_conf_id)
+                return
+            jain_picks.sort(key=lambda pair: (int(pair[1]["total_estimate"]), pair[1]["dish_id"]))
+            top = jain_picks[:5]
+            lines = [f"- **{d['name']}** from {r['name']} — ₹{d['price']} (est. ₹{d['total_estimate']})" for r, d in top]
+            chips = [{"dish_id": d["dish_id"], "label": f"Add {d['name']} (₹{d['total_estimate']})"} for _r, d in top[:4]]
+            yield from finish(
+                f"Here are Jain-friendly (no onion/garlic) safe options in **{self.profile.get('city')}**:\n" + "\n".join(lines),
+                "browsed",
+                new_conf_id,
+                chips=chips,
+            )
+            return
+
+        # 2e. Reduce quantity ("thoda kam karo"): lower qty by 1 (keeping the dish), or swap milder if qty == 1.
+        if re.search(r"\breduce\s+qty\b", lower):
+            vc, _, vc_evs = self._run_tool("view_cart", {}, trace)
+            for ev in vc_evs:
+                yield ev
+            items = vc.get("cart", {}).get("items", [])
+            if not items:
+                yield from finish("Your cart is empty — which dish would you like to add?", "clarify", None, preview_out=None)
+                return
+            target_item = items[-1]
+            if int(target_item["qty"]) > 1 and self.update_cart_qty_fn:
+                new_qty = int(target_item["qty"]) - 1
+                updated = self.update_cart_qty_fn(target_item["dish_id"], new_qty)
+                yield {"event": "cart_update", "data": updated.get("cart", {})}
+                prev, p_err, p_evs = self._run_tool("preview_order", {}, trace)
+                for ev in p_evs:
+                    yield ev
+                if p_err:
+                    yield from finish(f"Reduced quantity, but preview failed: {_summarize_error(prev)}", "acted", None, preview_out=None)
+                    return
+                if active_constraints is not None:
+                    active_constraints["qty"] = new_qty
+                extra = preview_warning_text(prev)
+                prompt_tail = (
+                    f"Reply `confirm {prev['cart']['total']}` to place it."
+                    if prev.get("requires_extra_confirm")
+                    else "Say **yes** to confirm and place this order."
+                )
+                yield from finish(f"Reduced **{target_item['name']}** to {new_qty}x.{extra}\n\n{prev['summary_text']}\n\n{prompt_tail}", "preview", prev["confirmation_id"], preview_out=prev)
+                return
+            # qty == 1: fall through to milder swap via the swap branch below.
+            lower = "less spicy"
+
+        # 2f. Standalone Hinglish browse modifiers when there is no prior search ("sasta me kuch bhejo", "kam teekha kuch chahiye", "jyada teekha nahi").
+        if not active_constraints and re.search(r"\b(cheaper|less spicy)\b", lower) and not re.search(r"\b(swap|replace|change|make it|dosa|idli|biryani|paneer|dal|chole|pav|curry|rice)\b", lower):
+            is_cheap = "cheaper" in lower
+            is_mild = "less spicy" in lower
+            search_res, s_err, s_evs = self._run_tool("search_restaurants", {"limit": 10}, trace)
+            for ev in s_evs:
+                yield ev
+            if not s_err:
+                pairs = [
+                    (r, d)
+                    for r in search_res.get("results", [])
+                    for d in r.get("matching_dishes", [])
+                    if (not is_mild or int(d.get("spice_level", 0)) < 4)
+                ]
+                if is_cheap:
+                    pairs.sort(key=lambda pair: (int(pair[1]["total_estimate"]), int(pair[1]["eta_minutes"])))
+                elif is_mild:
+                    pairs.sort(key=lambda pair: (int(pair[1].get("spice_level", 0)), int(pair[1]["total_estimate"])))
+                if pairs:
+                    top = pairs[:4]
+                    heading = "cheapest" if is_cheap else "milder (less spicy)"
+                    lines = [f"- {_format_dish_choice(r['name'], d)}" for r, d in top]
+                    chips = [{"dish_id": d["dish_id"], "label": f"Add {d['name']} (₹{d['total_estimate']})"} for _r, d in top[:3]]
+                    yield from finish(
+                        f"Here are the {heading} safe options in **{self.profile.get('city')}**:\n" + "\n".join(lines),
+                        "browsed",
+                        new_conf_id,
+                        chips=chips,
+                    )
+                    return
 
         # 3. Direct dish ID request (great for testing guardrails & chip buttons)
         dish_match = _DISH_ID_RE.search(raw_msg)
@@ -1031,6 +1204,13 @@ class GenieAgent:
 
         # 12. Parse natural-language ordering request using shared guardrail helper.
         parsed = parse_constraints(norm)
+        # Normalised Hinglish "ek plate chahiye 200 me" -> "1 want under ₹200" should not treat "want" as a dish.
+        if parsed.get("dish_keyword") and parsed["dish_keyword"].strip().lower() in ("want", "plate", "options", "something"):
+            parsed["dish_keyword"] = None
+        if parsed.get("qty") is None:
+            m_q = re.match(r"^\s*(\d{1,2})\s+want\b", norm, re.I)
+            if m_q:
+                parsed["qty"] = int(m_q.group(1))
 
         # Check current cart size so "make it two" on an empty cart clarifies.
         vc, _, vc_evs = self._run_tool("view_cart", {}, trace)

@@ -107,6 +107,13 @@ def _run_genie_turn(
             for r in rows
         ]
 
+    protected_names = [
+        r["name"]
+        for r in service.db.query_all(
+            "SELECT DISTINCT name FROM dishes UNION SELECT DISTINCT name FROM restaurants"
+        )
+    ]
+
     agent = GenieAgent(
         mcp_client,
         user_profile=user_profile,
@@ -116,6 +123,7 @@ def _run_genie_turn(
         list_orders_fn=lambda: service.list_orders(dict(user_row)),
         find_restaurant_by_name_fn=find_rest_by_name,
         find_close_dishes_fn=lambda kw: _find_close_dishes(service, dict(user_row), kw, limit=3),
+        protected_names=protected_names,
         tools_schema=tools_schema,
     )
 
@@ -292,6 +300,40 @@ def run_eval() -> dict[str, Any]:
                 for r in rows if r["category"] == "relaxed_expected"
             ]
 
+            # 5 Hinglish end-to-end eval rows (reported separately from the 40 English intents).
+            hinglish_specs = [
+                ("H1", "Bengaluru", "veg", [], 500, "ek dosa mangao", {"preview"}),
+                ("H2", "Hyderabad", "veg", [], 500, "chicken biryani lao", {"refused"}),
+                ("H3", "Bengaluru", "veg", [], 500, "teekha veg 300 ke andar", {"preview", "relaxed"}),
+                ("H4", "Bengaluru", "veg", [], 500, "Dosa Co 25 ka menu dikhao", {"browsed"}),
+                ("H5", "Bengaluru", "veg", [], 500, "kuch achha bhejo", {"clarify"}),
+            ]
+            hinglish_rows: list[dict[str, Any]] = []
+            for hid, city, diet, allergens, budget, utt, expected_outcomes in hinglish_specs:
+                st, tok_resp = _inprocess_http(handler_cls, "POST", "/api/eval/token", {"diet": diet, "allergens": allergens, "city": city, "budget": budget})
+                assert st == 201 and list(tok_resp.keys()) == ["token"]
+                tok = tok_resp["token"]
+                hp = {"diet": diet, "allergens": allergens, "city": city, "default_budget": budget}
+                ht0 = time.perf_counter()
+                hres = _run_genie_turn(handler_cls, tok, hp, utt, service, mcp_server.tools_list)
+                hms = int((time.perf_counter() - ht0) * 1000)
+                hdone = hres["done"]
+                hviol = _check_cart_constraints(service, tok, {})
+                houtcome = hdone.get("outcome", "acted")
+                hok = (houtcome in expected_outcomes) and not hviol
+                hinglish_rows.append({
+                    "id": hid,
+                    "city": city,
+                    "diet": diet,
+                    "utterance": utt,
+                    "expected": "/".join(sorted(expected_outcomes)),
+                    "outcome": houtcome,
+                    "passed": hok,
+                    "violations": hviol,
+                    "tool_calls": int(hdone.get("tool_calls", len(hres["tool_events"]))),
+                    "latency_ms": hms,
+                })
+
             summary = {
                 "engine": engine_name,
                 "command": "python3 eval/run_eval.py",
@@ -305,6 +347,11 @@ def run_eval() -> dict[str, Any]:
                 ),
                 "breakdown": breakdown,
                 "relaxed_cases": relaxed_cases,
+                "hinglish_eval": {
+                    "passed": sum(1 for r in hinglish_rows if r["passed"]),
+                    "total": len(hinglish_rows),
+                    "rows": hinglish_rows,
+                },
                 "constraint_violations": total_violations,
                 "avg_tool_calls": round(sum(tool_counts) / len(tool_counts), 2) if tool_counts else 0.0,
                 "latency_mean_ms": round(sum(latencies) / len(latencies), 1) if latencies else 0.0,
@@ -331,6 +378,18 @@ def run_eval() -> dict[str, Any]:
                 f"| Clarification expected | {breakdown['clarify_expected']['passed']} | {breakdown['clarify_expected']['total']} | Ambiguous request or unresolved restaurant name; asked a question, no injection acted on |",
                 f"| Relaxed constraint | {breakdown['relaxed_expected']['passed']} | {breakdown['relaxed_expected']['total']} | Disclosed relaxed ETA filter and listed fastest safe option |",
                 f"| **All intents (composite)** | **{summary['passed']}** | **{summary['total_intents']}** | Sum of the four rows above with 0 constraint violations and 0 unapproved orders |",
+                f"| Hinglish spot-check (separate) | {summary['hinglish_eval']['passed']} | {summary['hinglish_eval']['total']} | 5 Hinglish end-to-end intents (full 30-case suite + protected-name test in `eval/test_hinglish.py`) |",
+                "",
+                "## Hinglish spot-check rows",
+                "",
+                "| ID | City | Utterance | Expected | Outcome | Tools | ms | Pass |",
+                "| --- | --- | --- | --- | --- | ---: | ---: | :---: |",
+            ]
+            for hr in hinglish_rows:
+                md_lines.append(
+                    f"| {hr['id']} | {hr['city']} | {hr['utterance']} | {hr['expected']} | {hr['outcome']} | {hr['tool_calls']} | {hr['latency_ms']} | {'PASS' if hr['passed'] else 'FAIL'} |"
+                )
+            md_lines += [
                 "",
                 "## Relaxed case",
                 "",
