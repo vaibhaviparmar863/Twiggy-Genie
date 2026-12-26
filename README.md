@@ -2,6 +2,8 @@
 
 [![Container Smoke Test](https://github.com/vaibhaviparmar863/Twiggy-Genie/actions/workflows/container.yml/badge.svg)](https://github.com/vaibhaviparmar863/Twiggy-Genie/actions/workflows/container.yml)
 
+**Live deployment:** https://twiggy-genie-q81w.onrender.com — point any Streamable HTTP MCP client at `https://twiggy-genie-q81w.onrender.com/mcp` with `Authorization: Bearer <token>` from `POST https://twiggy-genie-q81w.onrender.com/api/eval/token`.
+
 Twiggy is a food-ordering backend, remote MCP server, and streaming web agent (**Genie**) across 6 Indian cities (Bengaluru, Chennai, Delhi, Hyderabad, Mumbai, Pune), seeded with 120 restaurants (`R001`–`R120`) and 3,000 dishes (`D0001`–`D3000`). Safety rules—allergens, diet, closed restaurants, prompt-injection redaction, payable-total budgets, and single-use confirmation IDs—are enforced in Python code inside the tool layer, not only in prompts.
 
 > Design & internals: see [ARCHITECTURE.md](ARCHITECTURE.md). Container deployment guide (Render / Fly.io / Railway / `docker compose`): see [DEPLOY.md](DEPLOY.md).
@@ -247,12 +249,11 @@ Produced by: `python3 eval/run_eval.py`
 - **Repeated scenarios:** The 40 intent variants come from 13 distinct prompt phrasings repeated across cities, not 40 distinct user behaviors.
 - **Fallback drop point:** The dataset has no user addresses; `city_defaults` centroids are used whenever `users.lat`/`users.lng` are not set.
 - **SQLite runtime vs reference Postgres DDL:** SQLite (`db/twiggy.db`, auto-seeded from `db/seed.sql`) is the runtime database. `db/schema.sql`, `db/seed.sql`, and `db/verify_seed.sql` are kept as reference Postgres DDL/seed/verification SQL; Postgres is not wired into `db/store.py`.
-- **No cloud deployment from this environment:** `docker`, `render`, `flyctl`, and `railway` are unavailable here, so live deployment steps are documented in [DEPLOY.md](DEPLOY.md) alongside [Dockerfile](Dockerfile) and [docker-compose.yml](docker-compose.yml).
+- **Render free-tier ephemeral disk:** The live Render deployment auto-seeds SQLite on cold starts; user accounts/orders reset when the container restarts. See [DEPLOY.md](DEPLOY.md) for persistent volume options.
 
 ## What we would do next
 
 1. **Run `eval/run_eval.py` against a live LLM** (e.g., Gemini or Groq) over real TCP loopback and record accuracy, constraint violations, p50/p95 latency, and per-run cost alongside the deterministic baseline.
 2. **Run `mcp/test_mcp_schema.py` against the official `mcp` Python SDK client** over live Streamable HTTP in CI to catch any future schema regression directly in the SDK validator.
-3. **Deploy using [DEPLOY.md](DEPLOY.md)** on Render, Fly.io, or Railway and confirm `/`, `/api/health`, `/api/eval/token`, and `/mcp` round-trip over HTTPS.
-4. **Expand multi-turn eval coverage** to include Hinglish phrasings and spice swaps end-to-end inside `eval/run_eval.py`.
+3. **Expand multi-turn eval coverage** to include Hinglish phrasings and spice swaps end-to-end inside `eval/run_eval.py`.
 5. **Add CI** to run `guardrails/test_guardrails.py`, `mcp/test_mcp.py`, and `eval/run_eval.py` on every pull request.

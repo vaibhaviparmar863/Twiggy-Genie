@@ -1,6 +1,6 @@
 # Deployment Guide
 
-A live deploy cannot be executed from this environment (no `docker`, `render`, `flyctl`, or `railway` CLI, and no host credentials or outbound network). Use the one-click [render.yaml](render.yaml) blueprint below: in Render, choose **New → Blueprint**, select `vaibhaviparmar863/Twiggy-Genie`, click **Apply**, and copy the live HTTPS URL into the top of `README.md`.
+**Live deployment:** https://twiggy-genie-q81w.onrender.com (deployed from [render.yaml](render.yaml) on Render's free Docker tier; verified `/api/health`, `/`, `/favicon.ico`, `/favicon.svg`, `POST /api/eval/token`, and `POST /mcp`).
 
 ## Required environment variables
 
