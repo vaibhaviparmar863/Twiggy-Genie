@@ -269,6 +269,33 @@ Produced by: `python3 eval/run_eval.py`
 - **SQLite runtime vs reference Postgres DDL:** SQLite (`db/twiggy.db`, auto-seeded from `db/seed.sql`) is the runtime database. `db/schema.sql`, `db/seed.sql`, and `db/verify_seed.sql` are kept as reference Postgres DDL/seed/verification SQL; Postgres is not wired into `db/store.py`.
 - **Render free-tier ephemeral disk:** The live Render deployment auto-seeds SQLite on cold starts; user accounts/orders reset when the container restarts. See [DEPLOY.md](DEPLOY.md) for persistent volume options.
 
+## Test logins
+
+No default passwords or shared demo accounts are pre-seeded in the repo (no secrets committed). Two ways to sign in immediately:
+
+- **Web UI sign-up:** Open `/` (local or live) and create any email/password account via the Sign Up tab — passwords are hashed with `scrypt` (`POST /api/auth/signup` / `POST /api/auth/login`).
+- **Fresh isolated eval token (no signup needed):** Call `POST /api/eval/token` (curl example in [Frozen contract](#frozen-contract)) to mint a fresh single-user bearer token scoped to the diet, allergens, city, and budget you send. Eval users have `is_eval = true` and no password.
+
+## Feature status
+
+| Requirement | Status | Notes |
+| --- | --- | --- |
+| **M1** Auth & profile | Done | Signup/login (`scrypt`), bearer tokens (SHA-256), address/diet/allergens/budget, strict per-user isolation |
+| **M2** Commerce API | Done | Filters (cuisine, veg/diet, payable price, rating, ETA), menus, carts, `PLACED → ACCEPTED → PREPARING → OUT_FOR_DELIVERY → DELIVERED` simulator, closed restaurants excluded/refused |
+| **M3** Remote MCP server (`/mcp`) | Done | Streamable HTTP JSON-RPC 2.0, frozen 8 tools, `$defs` inlined into every `outputSchema`, single-use expiring fingerprinted `confirmation_id` |
+| **M4** Genie web agent | Done | Streaming chat, multi-turn modifiers, one clarifying question, explicit preview + `yes` (and `confirm <total>` > ₹2,000), meta/greeting/browse/menu-at routing |
+| **M5** Guardrails in code | Done | Pure functions in `guardrails/reference_guardrails.py` (`81/81` matrix); enforced on every `add_to_cart`, `preview_order`, `place_order`, and group-order add |
+| **M6** Evals | Done | `eval/run_eval.py`: `40/40` composite + `5/5` Hinglish rows, `0` violations, deterministic `$0` engine (`eval/results.json`) |
+| **G1** Streaming + tool trace | Done | SSE streaming replies with collapsible tool-call trace panel |
+| **G2** Preference memory | Done | Past-order "your usual" lookup (`/api/preferences`, `agent/genie.py`) |
+| **G3** Live order tracking in chat | Done | SSE order-status stream (`/api/orders/<id>/stream`) pushed into UI |
+| **Bonus** Voice, Hinglish, group orders, time/weather suggestions | Done | Web Speech API voice input/TTS, 30-case Hinglish suite + `"Teekha Paneer"` guard (`31/31`), shared-link group orders, `/api/suggestions` |
+
+## AI usage log
+
+- **Coding assistant (Antigravity):** Used for scaffolding, refactoring, writing unit/eval tests, updating documentation, and debugging multi-turn routing, MCP `$defs` inlining, and deployment configs (`Dockerfile`, `render.yaml`, GitHub Actions workflows). All guardrail rules, confirmation gates, and eval outputs were verified directly against automated test suites (`mcp.test_mcp`, `mcp.test_mcp_schema`, `guardrails.test_guardrails`, `eval/run_eval.py`, `eval/test_chat_transcripts.py`, `eval/test_hinglish.py`).
+- **Runtime agent engine (`agent/genie.py`):** Supports optional LLM tool-calling (`GEMINI_API_KEY`, `GROQ_API_KEY`, `OPENROUTER_API_KEY`, or `OPENAI_API_KEY`). No LLM key is committed or required on the live Render deployment, so the live app and measured `eval/run_eval.py` numbers run on the built-in `deterministic-mcp` fallback (`$0.000000` token cost).
+
 ## What we would do next
 
 1. **Run `eval/run_eval.py` against a live LLM** (e.g., Gemini or Groq) over real TCP loopback and record accuracy, constraint violations, p50/p95 latency, and per-run cost alongside the deterministic baseline.
