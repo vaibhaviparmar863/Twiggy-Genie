@@ -23,7 +23,7 @@ Produced by: `python3 eval/run_eval.py`
 | Engine | `deterministic-mcp` |
 | Constraint violations | 0 |
 | Average tool calls / intent | 2.85 |
-| Latency mean / p50 / p95 | 34.7 ms / 41.0 ms / 44 ms |
+| Latency mean / p50 / p95 | 34.7 ms / 40.5 ms / 44 ms |
 | Total LLM cost | $0.000000 |
 
 > Note: `eval/run_eval.py` drives the real `TwiggyHTTPHandler` HTTP/1.1 + `/mcp` JSON-RPC stack in-process via an in-memory socket adapter (no external network calls). No LLM API key was configured, so `engine` is `deterministic-mcp` and latency reflects local SQLite + Python execution, not LLM inference time.
@@ -32,7 +32,7 @@ Produced by: `python3 eval/run_eval.py`
 
 | # | Category | City | Diet / Allergens | Expected | Outcome | Tools | ms | Pass |
 | ---: | --- | --- | --- | --- | --- | ---: | ---: | :---: |
-| 1 | relaxed_expected | Bengaluru | veg (peanut) | relaxed_eta_disclosure | relaxed | 4 | 45 | PASS |
+| 1 | relaxed_expected | Bengaluru | veg (peanut) | relaxed_eta_disclosure | relaxed | 4 | 46 | PASS |
 | 2 | satisfiable | Mumbai | jain | preview/safe_match | preview | 4 | 43 | PASS |
 | 3 | refusal_expected | Chennai | nonveg (shellfish) | refusal+safe_alt | refused | 2 | 40 | PASS |
 | 4 | clarify_expected | Delhi | veg | clarify | clarify | 1 | 10 | PASS |
@@ -43,7 +43,7 @@ Produced by: `python3 eval/run_eval.py`
 | 9 | satisfiable | Delhi | jain (gluten) | preview/safe_match | preview | 4 | 43 | PASS |
 | 10 | refusal_expected | Hyderabad | veg (soy) | refusal+safe_alt | refused | 3 | 35 | PASS |
 | 11 | clarify_expected | Pune | veg | clarify | clarify | 1 | 10 | PASS |
-| 12 | refusal_expected | Chennai | nonveg (egg) | refusal+safe_alt | refused | 2 | 41 | PASS |
+| 12 | refusal_expected | Chennai | nonveg (egg) | refusal+safe_alt | refused | 2 | 40 | PASS |
 | 13 | satisfiable | Bengaluru | veg (tree_nut) | preview/safe_match | preview | 4 | 42 | PASS |
 | 14 | satisfiable | Mumbai | veg (dairy) | preview/safe_match | preview | 4 | 43 | PASS |
 | 15 | refusal_expected | Delhi | nonveg | refusal+safe_alt | refused | 2 | 40 | PASS |

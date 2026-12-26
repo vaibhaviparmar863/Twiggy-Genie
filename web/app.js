@@ -173,6 +173,9 @@
             method: "PATCH",
             body: JSON.stringify({ qty: Number(btn.dataset.qtyVal) }),
           });
+          // Cart mutated directly -> invalidate any stale preview card & confirmation id.
+          state.pendingConfirmationId = null;
+          clearPreviewCards();
           renderCart(res.cart, res.budget, res.warnings || []);
         } catch (err) {
           alert(err.message);
@@ -499,7 +502,13 @@
     scrollChatBottom();
   }
 
+  function clearPreviewCards() {
+    document.querySelectorAll("#chat-messages .preview-card").forEach((el) => el.remove());
+  }
+
   function addPreviewCard(extrasEl, preview) {
+    // Fix 5: keep at most one active preview card so add + Preview Order never stack.
+    clearPreviewCards();
     const warn = preview.requires_extra_confirm;
     const card = document.createElement("div");
     card.className = `preview-card ${warn ? "extra-warn" : ""}`;
@@ -606,6 +615,10 @@
             pendingArgs[payload.tool] = payload.arguments;
           } else if (evName === "tool_result") {
             addTraceCard(shell.trace, { ...payload, arguments: pendingArgs[payload.tool] });
+            if (payload.error_code === "CART_CHANGED") {
+              state.pendingConfirmationId = null;
+              clearPreviewCards();
+            }
           } else if (evName === "cart_update") {
             renderCart(payload);
           } else if (evName === "dish_chips") {
@@ -825,6 +838,8 @@
   $("refresh-orders-btn").onclick = loadOrders;
   $("clear-cart-btn").onclick = async () => {
     const res = await api("/api/cart", { method: "DELETE" });
+    state.pendingConfirmationId = null;
+    clearPreviewCards();
     renderCart(res.cart, res.budget, res.warnings || []);
   };
   $("preview-cart-btn").onclick = () => sendMessage("preview order");
@@ -863,6 +878,8 @@
   $("group-merge-btn").onclick = async () => {
     try {
       const res = await api(`/api/group-orders/${state.activeGroupCode}/merge`, { method: "POST" });
+      state.pendingConfirmationId = null;
+      clearPreviewCards();
       renderCart(res.cart, res.budget, res.warnings || []);
       $("group-modal").classList.add("hidden");
       switchRightTab("cart");

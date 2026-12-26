@@ -66,7 +66,10 @@ _PREVIEW_RE = re.compile(
     r"^\s*(?:show\s+me\s+(?:the\s+)?)?(?:order\s+preview|preview(?:\s+(?:my\s+)?order)?|show\s+preview|check\s+my\s+order|checkout|check\s+out|order\s+summary|summary|ready\s+to\s+order|place\s+order)[\s!?.]*$",
     re.I,
 )
-_MENU_OF_RE = re.compile(r"\b(?:menu\s+(?:of|for)|show\s+(?:me\s+)?(?:the\s+)?menu\s+(?:of|for)|show\s+(?:me\s+)?)\s*([a-z0-9][a-z0-9'&\s-]{1,50})", re.I)
+_MENU_OF_RE = re.compile(
+    r"\b(?:menu\s+(?:of|for)|show\s+(?:me\s+)?(?:the\s+)?menu\s+(?:of|for)|tell\s+me\s+about|show\s+(?:me\s+)?)\s*([a-z0-9][a-z0-9'&\s-]{1,50})",
+    re.I,
+)
 _TRAILING_MENU_RE = re.compile(r"^\s*([a-z0-9][a-z0-9'&\s-]{1,50}?)\s+menu[\s!?.]*$", re.I)
 _NON_REST_SHOW_WORDS = frozenset({
     "restaurants", "restaurant", "the menu", "menu", "menus", "my cart", "cart",
@@ -1047,7 +1050,7 @@ class GenieAgent:
                 cand = re.split(r"[,.;?!]", m_menu.group(1), maxsplit=1)[0].strip().lower()
                 if cand and cand not in _NON_REST_SHOW_WORDS:
                     # Only treat "show me X" as a restaurant lookup if it looks like a real restaurant match.
-                    if "menu" in lower or (self.find_restaurant_by_name_fn and self.find_restaurant_by_name_fn(cand)):
+                    if "menu" in lower or "tell me about" in lower or (self.find_restaurant_by_name_fn and self.find_restaurant_by_name_fn(cand)):
                         named_rest = cand
 
         if named_rest and self.find_restaurant_by_name_fn:

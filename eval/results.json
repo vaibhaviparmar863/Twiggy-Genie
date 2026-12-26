@@ -37,7 +37,7 @@
   "constraint_violations": 0,
   "avg_tool_calls": 2.85,
   "latency_mean_ms": 34.7,
-  "latency_p50_ms": 41.0,
+  "latency_p50_ms": 40.5,
   "latency_p95_ms": 44,
   "total_cost_usd": 0.0,
   "results": [
@@ -56,7 +56,7 @@
       "passed": true,
       "violations": [],
       "tool_calls": 4,
-      "latency_ms": 45,
+      "latency_ms": 46,
       "cost_usd": 0.0,
       "reply_preview": "Heads up: nothing safe arrives in 30 min; this one is 45 min. I added 1x **Pav Bhaji (Large)** from **Royal Darbar 61**.\n\nOrder preview from Royal Darbar 61: 1x"
     },
@@ -255,7 +255,7 @@
       "passed": true,
       "violations": [],
       "tool_calls": 2,
-      "latency_ms": 41,
+      "latency_ms": 40,
       "cost_usd": 0.0,
       "reply_preview": "I couldn't find **egg fried rice** in **Chennai** matching (diet=nonveg, no egg, egg fried rice). Did you mean one of these safe dishes: **Schezwan Fried Rice ("
     },

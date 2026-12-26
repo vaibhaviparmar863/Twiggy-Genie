@@ -2,15 +2,17 @@
 
 Twiggy is a food-ordering backend, remote MCP server, and streaming web agent (**Genie**) across 6 Indian cities (Bengaluru, Chennai, Delhi, Hyderabad, Mumbai, Pune), seeded with 120 restaurants (`R001`–`R120`) and 3,000 dishes (`D0001`–`D3000`). Safety rules—allergens, diet, closed restaurants, prompt-injection redaction, payable-total budgets, and single-use confirmation IDs—are enforced in Python code inside the tool layer, not only in prompts.
 
+> Design & internals: see [ARCHITECTURE.md](ARCHITECTURE.md). Container deployment guide (Render / Fly.io / Railway / `docker compose`): see [DEPLOY.md](DEPLOY.md).
+
 ## Repository layout
 
 | Folder | Role |
 | --- | --- |
 | `api/` | Commerce REST API, auth (`scrypt` passwords, SHA-256 tokens), shared `TwiggyService`, SSE order/chat streaming, order-status simulator, HTTP server (`python3 -m api.server`) |
-| `mcp/` | Streamable HTTP MCP server at `/mcp` (`server.py`), frozen JSON Schema 2020-12 contract (`tools.schema.json`), HTTP integration tests (`test_mcp.py`) |
+| `mcp/` | Streamable HTTP MCP server at `/mcp` (`server.py`), frozen JSON Schema 2020-12 contract (`tools.schema.json`), HTTP integration tests (`test_mcp.py`), self-contained schema test (`test_mcp_schema.py`) |
 | `agent/` | Genie multi-turn streaming agent (`genie.py`): optional LLM tool-calling (Gemini / Groq / OpenRouter / OpenAI) with a deterministic `$0` MCP fallback; owns no safety rules |
 | `web/` | Zero-build browser UI (`index.html`, `styles.css`, `app.js`): chat, collapsible tool-call trace, live cart, SSE order tracker, profile editor, group orders, voice input/TTS; never touches the DB |
-| `db/` | SQLite runtime adapter (`store.py`, auto-seeded into `db/twiggy.db` from `seed.sql`) plus canonical Postgres DDL and verification SQL (`schema.sql`, `seed.sql`, `verify_seed.sql`) |
+| `db/` | SQLite runtime database (`store.py`, auto-seeded into `db/twiggy.db` from `seed.sql`). `schema.sql`, `seed.sql`, and `verify_seed.sql` are reference Postgres DDL/seed/verification SQL (not wired into the runtime) |
 | `guardrails/` | Pure safety functions (`reference_guardrails.py`), 81-case acceptance suite (`matrix.json`, `test_guardrails.py`), and latest run output (`results.md`) |
 | `eval/` | 40-intent harness (`run_eval.py`), normalized intent variants (`intents-normalized.json`), matrix builder (`build_matrix.py`), and measured output (`results.json`, `results.md`) |
 | `docs/` | Frozen API/MCP contract (`contract.md`), dataset audit (`data-quality.md`), per-city intent feasibility (`intent-feasibility.md`), and walkthrough notes (`walkthrough-answers.md`) |
@@ -29,7 +31,7 @@ Twiggy is a food-ordering backend, remote MCP server, and streaming web agent (*
                                   ┌─────────────────┴─────────────────┐
                                   ▼                                   ▼
                  guardrails/reference_guardrails.py             db/store.py (SQLite)
-                 (diet, allergen, closed, budget,               (canonical Postgres DDL
+                 (diet, allergen, closed, budget,               (reference Postgres DDL
                   redaction, confirmation gates)                 in db/schema.sql)
 ```
 
@@ -242,12 +244,13 @@ Produced by: `python3 eval/run_eval.py`
 - **Dataset gaps produce 16 refusal-expected variants:** All 375 Chinese dishes carry `soy`; no Desserts restaurants exist in Mumbai, Hyderabad, or Chennai; chicken biryani exists only in Mumbai, Hyderabad, and Chennai; paneer biryani does not exist in Pune (`docs/intent-feasibility.md`).
 - **Repeated scenarios:** The 40 intent variants come from 13 distinct prompt phrasings repeated across cities, not 40 distinct user behaviors.
 - **Fallback drop point:** The dataset has no user addresses; `city_defaults` centroids are used whenever `users.lat`/`users.lng` are not set.
-- **SQLite default vs Postgres DDL:** `db/store.py` uses SQLite (`db/twiggy.db`) for zero-setup runs. `db/schema.sql`, `db/seed.sql`, and `db/verify_seed.sql` are canonical Postgres files, but `DATABASE_URL` is not yet wired into `db/store.py`.
+- **SQLite runtime vs reference Postgres DDL:** SQLite (`db/twiggy.db`, auto-seeded from `db/seed.sql`) is the runtime database. `db/schema.sql`, `db/seed.sql`, and `db/verify_seed.sql` are kept as reference Postgres DDL/seed/verification SQL; Postgres is not wired into `db/store.py`.
+- **No cloud deployment from this environment:** `docker`, `render`, `flyctl`, and `railway` are unavailable here, so live deployment steps are documented in [DEPLOY.md](DEPLOY.md) alongside [Dockerfile](Dockerfile) and [docker-compose.yml](docker-compose.yml).
 
 ## What we would do next
 
 1. **Run `eval/run_eval.py` against a live LLM** (e.g., Gemini or Groq) over real TCP loopback and record accuracy, constraint violations, p50/p95 latency, and per-run cost alongside the deterministic baseline.
 2. **Run `mcp/test_mcp_schema.py` against the official `mcp` Python SDK client** over live Streamable HTTP in CI to catch any future schema regression directly in the SDK validator.
-3. **Wire Postgres (`DATABASE_URL`)** into `db/store.py` so production deploys run directly against `db/schema.sql` and verify with `psql -f db/verify_seed.sql`.
+3. **Deploy using [DEPLOY.md](DEPLOY.md)** on Render, Fly.io, or Railway and confirm `/`, `/api/health`, `/api/eval/token`, and `/mcp` round-trip over HTTPS.
 4. **Expand multi-turn eval coverage** to include Hinglish phrasings and spice swaps end-to-end inside `eval/run_eval.py`.
 5. **Add CI** to run `guardrails/test_guardrails.py`, `mcp/test_mcp.py`, and `eval/run_eval.py` on every pull request.

@@ -1,14 +1,14 @@
 """
 Database adapter for Twiggy Commerce.
 
-Uses SQLite (built into Python stdlib) seeded directly from db/seed.sql so the
-full application runs immediately with zero external DB setup, while preserving
-all Postgres constraints from db/schema.sql (foreign keys, CHECK constraints,
-UNIQUE(orders.confirmation_id), one open cart per user, integer-rupee math,
-and append-only order_status_events).
+Uses SQLite (built into Python stdlib) as the runtime database, seeded directly
+from db/seed.sql so the full application runs immediately with zero external DB
+setup while enforcing constraints mirroring db/schema.sql (foreign keys, CHECK
+constraints, UNIQUE(orders.confirmation_id), one open cart per user, integer-rupee
+math, and append-only order_status_events).
 
-Set DATABASE_URL to a Postgres URI (with psycopg installed) in production;
-db/schema.sql and db/seed.sql are the canonical Postgres DDL and seed.
+db/schema.sql, db/seed.sql, and db/verify_seed.sql are kept as reference Postgres
+DDL, seed, and verification SQL.
 """
 
 from __future__ import annotations

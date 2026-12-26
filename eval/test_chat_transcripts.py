@@ -272,8 +272,9 @@ class ChatTranscriptTests(unittest.TestCase):
 
     # ---------------------------------------------------------------------- FIX 6 / FIX C
     def test_fix6_full_restaurant_name_capture(self) -> None:
-        # Fix C: "order from Dosa Co 25" opens R025's menu with chips and does NOT add a dish.
-        for phrase in ("order from Dosa Co 25", "menu of Dosa Co 25"):
+        # Fix C: "order from Dosa Co 25", "menu of Dosa Co 25", and "tell me about Dosa Co 25"
+        # open R025's menu with chips and do NOT add a dish.
+        for phrase in ("order from Dosa Co 25", "menu of Dosa Co 25", "tell me about Dosa Co 25"):
             with self.subTest(phrase=phrase):
                 tok1 = self._new_user(city="Bengaluru", diet="veg", allergens=[], budget=1000)
                 evs1, d1 = self._chat(tok1, phrase)
