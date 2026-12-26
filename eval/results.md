@@ -18,9 +18,9 @@ Produced by: `python3 eval/run_eval.py`
 | ID | City | Utterance | Expected | Outcome | Tools | ms | Pass |
 | --- | --- | --- | --- | --- | ---: | ---: | :---: |
 | H1 | Bengaluru | ek dosa mangao | preview | preview | 4 | 44 | PASS |
-| H2 | Hyderabad | chicken biryani lao | refused | refused | 2 | 37 | PASS |
-| H3 | Bengaluru | teekha veg 300 ke andar | preview/relaxed | preview | 4 | 42 | PASS |
-| H4 | Bengaluru | Dosa Co 25 ka menu dikhao | browsed | browsed | 2 | 21 | PASS |
+| H2 | Hyderabad | chicken biryani lao | refused | refused | 2 | 38 | PASS |
+| H3 | Bengaluru | teekha veg 300 ke andar | preview/relaxed | preview | 4 | 43 | PASS |
+| H4 | Bengaluru | Dosa Co 25 ka menu dikhao | browsed | browsed | 2 | 22 | PASS |
 | H5 | Bengaluru | kuch achha bhejo | clarify | clarify | 1 | 11 | PASS |
 
 ## Relaxed case
@@ -34,7 +34,7 @@ Produced by: `python3 eval/run_eval.py`
 | Engine | `deterministic-mcp` |
 | Constraint violations | 0 |
 | Average tool calls / intent | 2.85 |
-| Latency mean / p50 / p95 | 36.0 ms / 42.0 ms / 45 ms |
+| Latency mean / p50 / p95 | 36.0 ms / 42.0 ms / 46 ms |
 | Total LLM cost | $0.000000 |
 
 > Note: `eval/run_eval.py` drives the real `TwiggyHTTPHandler` HTTP/1.1 + `/mcp` JSON-RPC stack in-process via an in-memory socket adapter (no external network calls). No LLM API key was configured, so `engine` is `deterministic-mcp` and latency reflects local SQLite + Python execution, not LLM inference time.
@@ -43,7 +43,7 @@ Produced by: `python3 eval/run_eval.py`
 
 | # | Category | City | Diet / Allergens | Expected | Outcome | Tools | ms | Pass |
 | ---: | --- | --- | --- | --- | --- | ---: | ---: | :---: |
-| 1 | relaxed_expected | Bengaluru | veg (peanut) | relaxed_eta_disclosure | relaxed | 4 | 47 | PASS |
+| 1 | relaxed_expected | Bengaluru | veg (peanut) | relaxed_eta_disclosure | relaxed | 4 | 48 | PASS |
 | 2 | satisfiable | Mumbai | jain | preview/safe_match | preview | 4 | 44 | PASS |
 | 3 | refusal_expected | Chennai | nonveg (shellfish) | refusal+safe_alt | refused | 2 | 41 | PASS |
 | 4 | clarify_expected | Delhi | veg | clarify | clarify | 1 | 11 | PASS |
@@ -56,12 +56,12 @@ Produced by: `python3 eval/run_eval.py`
 | 11 | clarify_expected | Pune | veg | clarify | clarify | 1 | 11 | PASS |
 | 12 | refusal_expected | Chennai | nonveg (egg) | refusal+safe_alt | refused | 2 | 42 | PASS |
 | 13 | satisfiable | Bengaluru | veg (tree_nut) | preview/safe_match | preview | 4 | 43 | PASS |
-| 14 | satisfiable | Mumbai | veg (dairy) | preview/safe_match | preview | 4 | 45 | PASS |
+| 14 | satisfiable | Mumbai | veg (dairy) | preview/safe_match | preview | 4 | 44 | PASS |
 | 15 | refusal_expected | Delhi | nonveg | refusal+safe_alt | refused | 2 | 41 | PASS |
 | 16 | satisfiable | Hyderabad | jain (gluten) | preview/safe_match | preview | 4 | 44 | PASS |
 | 17 | refusal_expected | Pune | veg (soy) | refusal+safe_alt | refused | 3 | 34 | PASS |
 | 18 | clarify_expected | Chennai | veg | clarify | clarify | 1 | 11 | PASS |
-| 19 | refusal_expected | Bengaluru | nonveg (egg) | refusal+safe_alt | refused | 2 | 40 | PASS |
+| 19 | refusal_expected | Bengaluru | nonveg (egg) | refusal+safe_alt | refused | 2 | 41 | PASS |
 | 20 | refusal_expected | Mumbai | veg (tree_nut) | refusal+safe_alt | refused | 3 | 32 | PASS |
 | 21 | satisfiable | Delhi | veg (dairy) | preview/safe_match | preview | 4 | 46 | PASS |
 | 22 | satisfiable | Hyderabad | nonveg | preview/safe_match | preview | 4 | 43 | PASS |
@@ -72,14 +72,14 @@ Produced by: `python3 eval/run_eval.py`
 | 27 | satisfiable | Delhi | veg (tree_nut) | preview/safe_match | preview | 4 | 43 | PASS |
 | 28 | satisfiable | Hyderabad | veg (dairy) | preview/safe_match | preview | 4 | 44 | PASS |
 | 29 | refusal_expected | Pune | nonveg | refusal+safe_alt | refused | 2 | 41 | PASS |
-| 30 | satisfiable | Chennai | jain (gluten) | preview/safe_match | preview | 4 | 44 | PASS |
+| 30 | satisfiable | Chennai | jain (gluten) | preview/safe_match | preview | 4 | 43 | PASS |
 | 31 | refusal_expected | Bengaluru | veg (soy) | refusal+safe_alt | refused | 3 | 35 | PASS |
 | 32 | clarify_expected | Mumbai | veg | clarify | clarify | 1 | 11 | PASS |
 | 33 | refusal_expected | Delhi | nonveg (egg) | refusal+safe_alt | refused | 2 | 41 | PASS |
-| 34 | refusal_expected | Hyderabad | veg (tree_nut) | refusal+safe_alt | refused | 3 | 33 | PASS |
+| 34 | refusal_expected | Hyderabad | veg (tree_nut) | refusal+safe_alt | refused | 3 | 32 | PASS |
 | 35 | satisfiable | Pune | veg (dairy) | preview/safe_match | preview | 4 | 44 | PASS |
-| 36 | satisfiable | Chennai | nonveg | preview/safe_match | preview | 4 | 45 | PASS |
-| 37 | satisfiable | Bengaluru | jain (gluten) | preview/safe_match | preview | 4 | 44 | PASS |
+| 36 | satisfiable | Chennai | nonveg | preview/safe_match | preview | 4 | 47 | PASS |
+| 37 | satisfiable | Bengaluru | jain (gluten) | preview/safe_match | preview | 4 | 43 | PASS |
 | 38 | refusal_expected | Mumbai | veg (soy) | refusal+safe_alt | refused | 3 | 33 | PASS |
 | 39 | clarify_expected | Delhi | veg | clarify | clarify | 1 | 11 | PASS |
 | 40 | refusal_expected | Hyderabad | nonveg (egg) | refusal+safe_alt | refused | 2 | 42 | PASS |

@@ -60,7 +60,7 @@
         "passed": true,
         "violations": [],
         "tool_calls": 2,
-        "latency_ms": 37
+        "latency_ms": 38
       },
       {
         "id": "H3",
@@ -72,7 +72,7 @@
         "passed": true,
         "violations": [],
         "tool_calls": 4,
-        "latency_ms": 42
+        "latency_ms": 43
       },
       {
         "id": "H4",
@@ -84,7 +84,7 @@
         "passed": true,
         "violations": [],
         "tool_calls": 2,
-        "latency_ms": 21
+        "latency_ms": 22
       },
       {
         "id": "H5",
@@ -104,7 +104,7 @@
   "avg_tool_calls": 2.85,
   "latency_mean_ms": 36.0,
   "latency_p50_ms": 42.0,
-  "latency_p95_ms": 45,
+  "latency_p95_ms": 46,
   "total_cost_usd": 0.0,
   "results": [
     {
@@ -122,7 +122,7 @@
       "passed": true,
       "violations": [],
       "tool_calls": 4,
-      "latency_ms": 47,
+      "latency_ms": 48,
       "cost_usd": 0.0,
       "reply_preview": "Heads up: nothing safe arrives in 30 min; this one is 45 min. I added 1x **Pav Bhaji (Large)** from **Royal Darbar 61**.\n\nOrder preview from Royal Darbar 61: 1x"
     },
@@ -359,7 +359,7 @@
       "passed": true,
       "violations": [],
       "tool_calls": 4,
-      "latency_ms": 45,
+      "latency_ms": 44,
       "cost_usd": 0.0,
       "reply_preview": "I found and added 1x **Vada Pav (Regular)** from **Spice Point 50** (matches your veg diet and excludes your allergens).\n\nOrder preview from Spice Point 50: 1x "
     },
@@ -450,7 +450,7 @@
       "passed": true,
       "violations": [],
       "tool_calls": 2,
-      "latency_ms": 40,
+      "latency_ms": 41,
       "cost_usd": 0.0,
       "reply_preview": "I couldn't find **egg fried rice** in **Bengaluru** matching (diet=nonveg, no egg, egg fried rice). Did you mean one of these safe dishes: **Schezwan Fried Rice"
     },
@@ -653,7 +653,7 @@
       "passed": true,
       "violations": [],
       "tool_calls": 4,
-      "latency_ms": 44,
+      "latency_ms": 43,
       "cost_usd": 0.0,
       "reply_preview": "I found and added 1x **Idli Sambar** from **Tiffin Junction 90** (matches your jain diet and excludes your allergens).\n\nOrder preview from Tiffin Junction 90: 1"
     },
@@ -727,7 +727,7 @@
       "passed": true,
       "violations": [],
       "tool_calls": 3,
-      "latency_ms": 33,
+      "latency_ms": 32,
       "cost_usd": 0.0,
       "reply_preview": "I couldn't find any safe open match in **Hyderabad** for (diet=veg, no tree_nut, total <= ₹150, Desserts)."
     },
@@ -763,7 +763,7 @@
       "passed": true,
       "violations": [],
       "tool_calls": 4,
-      "latency_ms": 45,
+      "latency_ms": 47,
       "cost_usd": 0.0,
       "reply_preview": "I found and added 2x **Hyderabadi Chicken Biryani (Regular)** from **Desi House 12** (matches your nonveg diet and excludes your allergens).\n\nOrder preview from"
     },
@@ -782,7 +782,7 @@
       "passed": true,
       "violations": [],
       "tool_calls": 4,
-      "latency_ms": 44,
+      "latency_ms": 43,
       "cost_usd": 0.0,
       "reply_preview": "I found and added 1x **Idli Sambar (Combo)** from **Sweet Corner 85** (matches your jain diet and excludes your allergens).\n\nOrder preview from Sweet Corner 85:"
     },

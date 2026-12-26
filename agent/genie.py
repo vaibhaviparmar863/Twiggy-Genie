@@ -103,7 +103,10 @@ _HINGLISH_REPLACEMENTS: list[tuple[re.Pattern[str], str]] = [
 
 _YES_RE = re.compile(r"^\s*(yes|yep|yeah|confirm|go ahead|place it|place the order|place order|book it|ok confirm|approve|sure|proceed)\b", re.I)
 _CONFIRM_TOTAL_RE = re.compile(r"^\s*(?:confirm|yes(?:\s+confirm)?)\s*₹?\s*([\d,]+)\s*$", re.I)
-_NO_RE = re.compile(r"^\s*(no|nope|nah|cancel preview|wait|hold on|stop|don'?t order|never mind|not now)\b", re.I)
+_NO_RE = re.compile(
+    r"^\s*(?:no(?:\s+(?:not\s+now|thanks|thank\s+you|please))?|nahi|nahin|nope|not\s+now|ruko|cancel\s+preview|hold\s+on|never\s*mind)[\s!.,?]*$",
+    re.I,
+)
 _GREETING_RE = re.compile(r"^\s*(?:hi|hello|hey|hii|heya|namaste|good\s+(?:morning|afternoon|evening))[\s!?.]*$", re.I)
 _BROWSE_RE = re.compile(
     r"\b(?:show\s+(?:me\s+)?(?:restaurants|the\s+menu|menus)|what\s+can\s+i\s+eat|browse\s+restaurants|list\s+restaurants|open\s+restaurants)\b",
@@ -657,6 +660,21 @@ class GenieAgent:
             reason = _extra_confirm_reason(prev, self.profile)
             return f"\n⚠️ **Extra confirmation required:** {reason}."
 
+        def pending_preview_search_note(
+            option_rest_ids: list[str] | None = None,
+            fallback_rest_id: str | None = None,
+        ) -> str:
+            if not pending_confirmation_id:
+                return ""
+            cur_rest = None
+            if pending_preview and isinstance(pending_preview.get("cart"), dict):
+                cur_rest = pending_preview["cart"].get("restaurant_id")
+            cur_rest = cur_rest or fallback_rest_id
+            note = "\n\nYour previous preview is still open; this is a new search."
+            if cur_rest and option_rest_ids and any(rid and rid != cur_rest for rid in option_rest_ids):
+                note += " Confirming the new one replaces the old cart."
+            return note
+
         def place_with_optional_ack(conf_id: str, ack_total: int | None) -> Iterator[dict[str, Any]]:
             args: dict[str, Any] = {"confirmation_id": conf_id}
             if ack_total is not None:
@@ -738,7 +756,7 @@ class GenieAgent:
             yield from finish(text, "preview", prev["confirmation_id"], preview_out=prev)
             return
 
-        # 2. Decline / cancel pending preview ("no", "nahi", "hold on")
+        # 2. Decline / cancel pending preview (explicit refusals only; never match searches like "no onion ...")
         if _NO_RE.match(norm) and not _CANCEL_ORDER_RE.search(lower):
             if pending_confirmation_id:
                 yield from finish(
@@ -786,21 +804,31 @@ class GenieAgent:
                 d = r["matching_dishes"][0]
                 lines.append(f"- **{r['name']}** ({r['cuisine']}, ~{r['eta_minutes']} min) — e.g. {d['name']} (₹{d['total_estimate']} est.)")
                 chips.append({"dish_id": d["dish_id"], "label": f"Add {d['name']} — {r['name']} (₹{d['total_estimate']})"})
+            opt_rest_ids = [r["restaurant_id"] for r in results[:5] if r.get("matching_dishes")]
             yield from finish(
-                f"Here are safe open restaurants in **{self.profile.get('city')}** right now:\n" + "\n".join(lines),
+                f"Here are safe open restaurants in **{self.profile.get('city')}** right now:\n" + "\n".join(lines)
+                + pending_preview_search_note(opt_rest_ids),
                 "browsed",
                 new_conf_id,
                 chips=chips,
             )
             return
 
-        # 2d. Jain / no-onion browse ("jain khana chahiye", "bina pyaz wala"): suggests strictly jain_friendly dishes, adds nothing.
-        if "no onion jain" in lower or "jain food browse" in lower:
+        # 2d. Jain / no-onion browse ("jain khana chahiye", "bina pyaz wala", "show me something without onion"):
+        # suggests strictly jain_friendly dishes, adds nothing.
+        if (
+            re.search(r"\b(?:no\s+onion\s+jain|jain\s+food\s+browse|without\s+onion|no\s+onion)\b", lower)
+            and not re.search(r"\b(dosa|idli|biryani|paneer|dal|chole|pav|bhaji|curry|rice|paratha|vada|upma|khichdi|chaat|noodles|roll|thali|soup|salad)\b", lower)
+        ):
             search_res, s_err, s_evs = self._run_tool("search_restaurants", {"limit": 12}, trace)
             for ev in s_evs:
                 yield ev
             if s_err:
-                yield from finish(f"Couldn't load Jain-friendly options: {_summarize_error(search_res)}", "refused", new_conf_id)
+                yield from finish(
+                    f"Couldn't load Jain-friendly options: {_summarize_error(search_res)}" + pending_preview_search_note(),
+                    "refused",
+                    new_conf_id,
+                )
                 return
             jain_picks: list[tuple[dict[str, Any], dict[str, Any]]] = []
             seen_d: set[str] = set()
@@ -810,14 +838,20 @@ class GenieAgent:
                         seen_d.add(d["dish_id"])
                         jain_picks.append((r, d))
             if not jain_picks:
-                yield from finish(f"I couldn't find any Jain-friendly (no onion/garlic) safe dishes in **{self.profile.get('city')}** right now.", "clarify", new_conf_id)
+                yield from finish(
+                    f"I couldn't find any Jain-friendly (no onion/garlic) safe dishes in **{self.profile.get('city')}** right now."
+                    + pending_preview_search_note(),
+                    "clarify",
+                    new_conf_id,
+                )
                 return
             jain_picks.sort(key=lambda pair: (int(pair[1]["total_estimate"]), pair[1]["dish_id"]))
             top = jain_picks[:5]
             lines = [f"- **{d['name']}** from {r['name']} — ₹{d['price']} (est. ₹{d['total_estimate']})" for r, d in top]
             chips = [{"dish_id": d["dish_id"], "label": f"Add {d['name']} (₹{d['total_estimate']})"} for _r, d in top[:4]]
             yield from finish(
-                f"Here are Jain-friendly (no onion/garlic) safe options in **{self.profile.get('city')}**:\n" + "\n".join(lines),
+                f"Here are Jain-friendly (no onion/garlic) safe options in **{self.profile.get('city')}**:\n" + "\n".join(lines)
+                + pending_preview_search_note([r["restaurant_id"] for r, _d in top]),
                 "browsed",
                 new_conf_id,
                 chips=chips,
@@ -881,7 +915,8 @@ class GenieAgent:
                     lines = [f"- {_format_dish_choice(r['name'], d)}" for r, d in top]
                     chips = [{"dish_id": d["dish_id"], "label": f"Add {d['name']} (₹{d['total_estimate']})"} for _r, d in top[:3]]
                     yield from finish(
-                        f"Here are the {heading} safe options in **{self.profile.get('city')}**:\n" + "\n".join(lines),
+                        f"Here are the {heading} safe options in **{self.profile.get('city')}**:\n" + "\n".join(lines)
+                        + pending_preview_search_note([r["restaurant_id"] for r, _d in top]),
                         "browsed",
                         new_conf_id,
                         chips=chips,
@@ -1424,6 +1459,9 @@ class GenieAgent:
                 return
 
             dish_kw = search_args.get("dish_keyword")
+            keep_conf = new_conf_id if pending_confirmation_id else None
+            keep_prev = pending_preview if pending_confirmation_id else None
+            keep_note = pending_preview_search_note(fallback_rest_id=cart_obj.get("restaurant_id"))
             if dish_kw:
                 # FIX G: always offer 2-3 real safe dishes as chips (closest by name, then category).
                 # When a veg/jain user asks for a non-veg dish, explain why and offer veg equivalents.
@@ -1433,6 +1471,8 @@ class GenieAgent:
                     {"dish_id": d["dish_id"], "label": f"Add {d['name']} (₹{d['total_estimate']})"}
                     for d in close_dishes[:3]
                 ]
+                opt_rids = [d.get("restaurant_id", "") for d in close_dishes[:3]]
+                close_note = pending_preview_search_note(opt_rids, fallback_rest_id=cart_obj.get("restaurant_id"))
                 if is_nonveg_req:
                     lead = f"I can't offer **{dish_kw}** because your profile is **{diet}**."
                     if close_dishes:
@@ -1440,21 +1480,22 @@ class GenieAgent:
                         msg = f"{lead} Here are safe {diet} alternatives you can tap below: {names_txt}."
                     else:
                         msg = lead
-                    yield from finish(msg, "refused", None, chips=chips, preview_out=None)
+                    yield from finish(msg + close_note, "refused", keep_conf, chips=chips, constraints_out=last_constraints if pending_confirmation_id else _UNSET, preview_out=keep_prev)
                     return
                 if close_dishes:
                     names_txt = ", ".join(f"**{d['name']}** ({d['restaurant_name']}, ₹{d['total_estimate']})" for d in close_dishes[:3])
                     yield from finish(
                         f"I couldn't find **{dish_kw}** in **{city}** matching ({', '.join(reasons)}). "
-                        f"Did you mean one of these safe dishes: {names_txt}?",
+                        f"Did you mean one of these safe dishes: {names_txt}?" + close_note,
                         "refused",
-                        None,
+                        keep_conf,
                         chips=chips,
-                        preview_out=None,
+                        constraints_out=last_constraints if pending_confirmation_id else _UNSET,
+                        preview_out=keep_prev,
                     )
                     return
-                msg = f"I couldn't find any safe open match in **{city}** for ({', '.join(reasons)})."
-                yield from finish(msg, "refused", None, preview_out=None)
+                msg = f"I couldn't find any safe open match in **{city}** for ({', '.join(reasons)})." + keep_note
+                yield from finish(msg, "refused", keep_conf, constraints_out=last_constraints if pending_confirmation_id else _UNSET, preview_out=keep_prev)
                 return
 
             msg = f"I couldn't find any safe open match in **{city}** for ({', '.join(reasons)})."
@@ -1470,6 +1511,7 @@ class GenieAgent:
                 yield ev
             alt_results = alt_res.get("results", []) if not alt_err else []
             chips = []
+            alt_rids: list[str] = []
             if alt_results:
                 alt_lines = "\n".join(
                     f"- {_format_dish_choice(r['name'], r['matching_dishes'][0])}"
@@ -1479,8 +1521,16 @@ class GenieAgent:
                     {"dish_id": r["matching_dishes"][0]["dish_id"], "label": f"Add {r['matching_dishes'][0]['name']} (₹{r['matching_dishes'][0]['total_estimate']})"}
                     for r in alt_results[:3] if r.get("matching_dishes")
                 ]
+                alt_rids = [r["restaurant_id"] for r in alt_results[:3] if r.get("matching_dishes")]
                 msg += f"\n\nSafe alternatives that fit your profile:\n{alt_lines}"
-            yield from finish(msg, "refused", None, chips=chips, preview_out=None)
+            yield from finish(
+                msg + pending_preview_search_note(alt_rids, fallback_rest_id=cart_obj.get("restaurant_id")),
+                "refused",
+                keep_conf,
+                chips=chips,
+                constraints_out=last_constraints if pending_confirmation_id else _UNSET,
+                preview_out=keep_prev,
+            )
             return
 
         # Pick best dish candidate (supporting cheaper / milder / something else modifiers).
@@ -1500,6 +1550,39 @@ class GenieAgent:
             flat_options.sort(key=lambda pair: (int(pair[1].get("spice_level", 0)), int(pair[1]["total_estimate"])))
 
         top_rest, top_dish = flat_options[0]
+
+        # When a preview is already pending and this is a brand-new search (not a
+        # follow-up modifier), leave the existing cart and confirmation untouched
+        # and show clickable options instead of auto-adding.
+        if pending_confirmation_id and not merged_from_memory:
+            top_pairs = flat_options[:4]
+            lines = [f"- {_format_dish_choice(r['name'], d)}" for r, d in top_pairs]
+            chips = [
+                {"dish_id": d["dish_id"], "label": f"Add {d['name']} (₹{d['total_estimate']}, {d['eta_minutes']}m)"}
+                for _r, d in top_pairs
+            ]
+            lead = (
+                f"Heads up: nothing safe arrives in {parsed['eta_max']} min; "
+                f"fastest options are shown below:\n"
+                if (relaxed and note)
+                else f"Here are safe matches in **{self.profile.get('city')}**:\n"
+            )
+            opt_rids = [r["restaurant_id"] for r, _d in top_pairs]
+            text = (
+                lead
+                + "\n".join(lines)
+                + pending_preview_search_note(opt_rids, fallback_rest_id=cart_obj.get("restaurant_id"))
+            )
+            yield from finish(
+                text,
+                "relaxed" if (relaxed and note) else "browsed",
+                new_conf_id,
+                chips=chips,
+                constraints_out=last_constraints,
+                preview_out=pending_preview,
+            )
+            return
+
         qty = parsed.get("qty") or 1
         active_constraints["last_dish_id"] = top_dish["dish_id"]
 

@@ -404,6 +404,82 @@ class ChatTranscriptTests(unittest.TestCase):
         self.assertIn("over the ₹2,000 threshold", d3["reply"])
         self.assertIn("over your ₹500 budget", d3["reply"])
 
+    # ------------------------------------------------- Pending preview vs new search
+    def test_new_search_while_preview_pending_hinglish_repro(self) -> None:
+        tok = self._new_user(city="Bengaluru", diet="veg", allergens=[], budget=500)
+        _, d1 = self._chat(tok, "teekha veg 300 ke andar mangao")
+        self.assertIn(d1["outcome"], ("preview", "relaxed"))
+        conf1 = d1.get("pending_confirmation_id")
+        self.assertIsNotNone(conf1)
+        cart_before = self._cart(tok)
+        self.assertEqual(len(cart_before["items"]), 1)
+
+        evs2, d2 = self._chat(tok, "bina pyaz wala kuch bhejo")
+        self.assertNotEqual(d2["outcome"], "cancelled_preview")
+        self.assertEqual(d2.get("pending_confirmation_id"), conf1)
+        self.assertEqual(self._cart(tok)["items"], cart_before["items"])
+        self.assertEqual(self._cart(tok)["total"], cart_before["total"])
+        self.assertEqual(self._orders(tok), [])
+        low = d2["reply"].lower()
+        self.assertIn("your previous preview is still open; this is a new search", low)
+        self.assertNotIn("i won't place that order", low)
+        chips = [data["chips"] for ev, data in evs2 if ev == "dish_chips"]
+        self.assertTrue(chips and len(chips[0]) >= 1)
+
+    def test_new_search_while_preview_pending_english_and_diff_restaurant(self) -> None:
+        # English equivalent: "show me something without onion"
+        tok = self._new_user(city="Bengaluru", diet="veg", allergens=[], budget=500)
+        _, d1 = self._chat(tok, "Order spicy veg under 300")
+        self.assertIn(d1["outcome"], ("preview", "relaxed"))
+        conf1 = d1.get("pending_confirmation_id")
+        self.assertIsNotNone(conf1)
+        cart_before = self._cart(tok)
+
+        evs2, d2 = self._chat(tok, "show me something without onion")
+        self.assertNotEqual(d2["outcome"], "cancelled_preview")
+        self.assertEqual(d2.get("pending_confirmation_id"), conf1)
+        self.assertEqual(self._cart(tok)["items"], cart_before["items"])
+        self.assertEqual(self._orders(tok), [])
+        low = d2["reply"].lower()
+        self.assertIn("your previous preview is still open; this is a new search", low)
+        chips = [data["chips"] for ev, data in evs2 if ev == "dish_chips"]
+        self.assertTrue(chips and len(chips[0]) >= 1)
+
+        # Brand-new dish search from a different restaurant warns about replacing old cart.
+        evs3, d3 = self._chat(tok, "Order dosa under 400")
+        self.assertNotEqual(d3["outcome"], "cancelled_preview")
+        self.assertEqual(d3.get("pending_confirmation_id"), conf1)
+        self.assertEqual(self._cart(tok)["items"], cart_before["items"])
+        self.assertEqual(self._orders(tok), [])
+        low3 = d3["reply"].lower()
+        self.assertIn("your previous preview is still open; this is a new search", low3)
+        self.assertIn("replaces the old cart", low3)
+        chips3 = [data["chips"] for ev, data in evs3 if ev == "dish_chips"]
+        self.assertTrue(chips3 and len(chips3[0]) >= 1)
+
+    def test_explicit_refusals_still_decline_and_make_it_two_modifies(self) -> None:
+        for refusal in ("ruko", "nahi"):
+            with self.subTest(refusal=refusal):
+                tok = self._new_user(city="Bengaluru", diet="veg", allergens=[], budget=500)
+                _, d1 = self._chat(tok, "Order dosa under 400")
+                self.assertEqual(d1["outcome"], "preview")
+                self.assertIsNotNone(d1.get("pending_confirmation_id"))
+                cart_before = self._cart(tok)
+
+                _, d2 = self._chat(tok, refusal)
+                self.assertEqual(d2["outcome"], "cancelled_preview")
+                self.assertIsNone(d2.get("pending_confirmation_id"))
+                self.assertEqual(self._cart(tok)["items"], cart_before["items"])
+                self.assertEqual(self._orders(tok), [])
+
+        tok_m = self._new_user(city="Bengaluru", diet="veg", allergens=[], budget=1000)
+        _, dm1 = self._chat(tok_m, "Order dosa under 400")
+        self.assertEqual(dm1["outcome"], "preview")
+        _, dm2 = self._chat(tok_m, "make it two")
+        self.assertEqual(dm2["outcome"], "preview")
+        self.assertEqual(self._cart(tok_m)["items"][0]["qty"], 2)
+        self.assertEqual(self._orders(tok_m), [])
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
