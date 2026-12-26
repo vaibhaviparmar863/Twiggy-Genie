@@ -98,17 +98,18 @@ python3 -m api.server --host 127.0.0.1 --port 8000
 # database integrity check (SQLite runtime)
 python3 db/store.py
 
-# verification suites (all runnable from a clean clone with no external DB or dataset)
+# verification suites (all runnable from a clean clone using the SQLite runtime db/twiggy.db)
 python3 -m mcp.test_mcp
 python3 -m mcp.test_mcp_schema
 python3 -m guardrails.test_guardrails
 python3 eval/run_eval.py
 python3 eval/test_chat_transcripts.py
+python3 eval/test_hinglish.py
 
-# regenerating matrix / seed from a local dataset export
-python3 db/store.py --export-dataset data/twiggy_genie_v1
-python3 db/seed.py --dataset data/twiggy_genie_v1 --out db/seed.sql --report docs/data-quality.md
-python3 eval/build_matrix.py --dataset data/twiggy_genie_v1
+# regenerating seed/matrix (only if you first export a local JSON dataset from SQLite)
+python3 db/store.py --export-dataset <local-dataset-dir>
+python3 db/seed.py --dataset <local-dataset-dir> --out db/seed.sql --report docs/data-quality.md
+python3 eval/build_matrix.py --dataset <local-dataset-dir>
 ```
 
 ## Style

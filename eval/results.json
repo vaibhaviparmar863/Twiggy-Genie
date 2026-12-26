@@ -102,7 +102,7 @@
   },
   "constraint_violations": 0,
   "avg_tool_calls": 2.85,
-  "latency_mean_ms": 36.0,
+  "latency_mean_ms": 36.1,
   "latency_p50_ms": 42.0,
   "latency_p95_ms": 46,
   "total_cost_usd": 0.0,
@@ -122,7 +122,7 @@
       "passed": true,
       "violations": [],
       "tool_calls": 4,
-      "latency_ms": 48,
+      "latency_ms": 47,
       "cost_usd": 0.0,
       "reply_preview": "Heads up: nothing safe arrives in 30 min; this one is 45 min. I added 1x **Pav Bhaji (Large)** from **Royal Darbar 61**.\n\nOrder preview from Royal Darbar 61: 1x"
     },
@@ -192,7 +192,7 @@
       "passed": true,
       "violations": [],
       "tool_calls": 2,
-      "latency_ms": 42,
+      "latency_ms": 43,
       "cost_usd": 0.0,
       "reply_preview": "I couldn't find **paneer biryanis** in **Pune** matching (diet=veg, paneer biryanis). Did you mean one of these safe dishes: **Paneer Butter Masala** (Dosa Hous"
     },
@@ -414,7 +414,7 @@
       "passed": true,
       "violations": [],
       "tool_calls": 3,
-      "latency_ms": 34,
+      "latency_ms": 35,
       "cost_usd": 0.0,
       "reply_preview": "I couldn't find any safe open match in **Pune** for (diet=veg, no soy, Chinese). Note: all Chinese dishes in our catalogue contain soy.\n\nSafe alternatives that "
     },
@@ -672,7 +672,7 @@
       "passed": true,
       "violations": [],
       "tool_calls": 3,
-      "latency_ms": 35,
+      "latency_ms": 36,
       "cost_usd": 0.0,
       "reply_preview": "I couldn't find any safe open match in **Bengaluru** for (diet=veg, no soy, Chinese). Note: all Chinese dishes in our catalogue contain soy.\n\nSafe alternatives "
     },
@@ -727,7 +727,7 @@
       "passed": true,
       "violations": [],
       "tool_calls": 3,
-      "latency_ms": 32,
+      "latency_ms": 33,
       "cost_usd": 0.0,
       "reply_preview": "I couldn't find any safe open match in **Hyderabad** for (diet=veg, no tree_nut, total <= ₹150, Desserts)."
     },
@@ -763,7 +763,7 @@
       "passed": true,
       "violations": [],
       "tool_calls": 4,
-      "latency_ms": 47,
+      "latency_ms": 46,
       "cost_usd": 0.0,
       "reply_preview": "I found and added 2x **Hyderabadi Chicken Biryani (Regular)** from **Desi House 12** (matches your nonveg diet and excludes your allergens).\n\nOrder preview from"
     },
@@ -782,7 +782,7 @@
       "passed": true,
       "violations": [],
       "tool_calls": 4,
-      "latency_ms": 43,
+      "latency_ms": 44,
       "cost_usd": 0.0,
       "reply_preview": "I found and added 1x **Idli Sambar (Combo)** from **Sweet Corner 85** (matches your jain diet and excludes your allergens).\n\nOrder preview from Sweet Corner 85:"
     },

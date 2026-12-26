@@ -480,6 +480,84 @@ class ChatTranscriptTests(unittest.TestCase):
         self.assertEqual(self._cart(tok_m)["items"][0]["qty"], 2)
         self.assertEqual(self._orders(tok_m), [])
 
+    # ------------------------------------------------------------------ Last pass Fixes 1-4
+    def test_last_pass_fix1_meta_questions(self) -> None:
+        tok = self._new_user(city="Bengaluru", diet="veg", allergens=[], budget=500)
+        for q in ("what can you do?", "help", "thanks", "thank you", "who are you?", "what is this?", "ok", "hi"):
+            with self.subTest(msg=q):
+                evs, done = self._chat(tok, q)
+                self.assertNotIn("couldn't find", done["reply"].lower())
+                self.assertEqual(self._cart(tok)["items"], [])
+                if q in ("what can you do?", "help", "hi"):
+                    chips = [data["chips"] for ev, data in evs if ev == "dish_chips"]
+                    self.assertTrue(chips and len(chips[0]) == 3)
+
+    def test_last_pass_fix2_quantity_phrasings(self) -> None:
+        tok = self._new_user(city="Bengaluru", diet="veg", allergens=[], budget=2000)
+        _, d1 = self._chat(tok, "add one paneer butter masala")
+        self.assertEqual(d1["outcome"], "preview")
+        self.assertNotIn("two of", d1["reply"].lower())
+        cart1 = self._cart(tok)
+        self.assertEqual(len(cart1["items"]), 1)
+        self.assertEqual(cart1["items"][0]["qty"], 1)
+        self.assertIn("paneer butter masala", cart1["items"][0]["name"].lower())
+        dish_id = cart1["items"][0]["dish_id"]
+
+        for cmd, expected_qty in (("change it to 3", 3), ("make it two", 2), ("set it to 4", 4), ("qty 2", 2)):
+            with self.subTest(cmd=cmd):
+                _, d = self._chat(tok, cmd)
+                self.assertEqual(d["outcome"], "preview")
+                cart = self._cart(tok)
+                self.assertEqual(len(cart["items"]), 1)
+                self.assertEqual(cart["items"][0]["dish_id"], dish_id)
+                self.assertEqual(cart["items"][0]["qty"], expected_qty)
+
+    def test_last_pass_fix3_modifiers_keep_pending_preview(self) -> None:
+        tok = self._new_user(city="Bengaluru", diet="veg", allergens=[], budget=500)
+        _, d1 = self._chat(tok, "Order dosa under 400")
+        self.assertEqual(d1["outcome"], "preview")
+        conf1 = d1.get("pending_confirmation_id")
+        self.assertIsNotNone(conf1)
+        cart_before = self._cart(tok)
+
+        for phrase in ("make it spicy", "something without onion"):
+            with self.subTest(phrase=phrase):
+                evs, d = self._chat(tok, phrase)
+                self.assertEqual(d.get("pending_confirmation_id"), conf1)
+                self.assertEqual(self._cart(tok)["items"], cart_before["items"])
+                self.assertNotIn("what kind of food", d["reply"].lower())
+                self.assertNotEqual(d["outcome"], "cancelled_preview")
+                self.assertEqual(self._orders(tok), [])
+                chips = [data["chips"] for ev, data in evs if ev == "dish_chips"]
+                self.assertTrue(chips or d["outcome"] == "preview")
+
+    def test_last_pass_fix4_fillers_and_menu_at(self) -> None:
+        # Discourse fillers stripped before dish extraction
+        for phrase in ("actually I want biryani", "no wait I want biryani", "sorry, hmm biryani", "instead biryani", "ok so biryani"):
+            with self.subTest(phrase=phrase):
+                tok = self._new_user(city="Bengaluru", diet="veg", allergens=[], budget=1000)
+                _, d = self._chat(tok, phrase)
+                self.assertNotIn("actually biryani", d["reply"].lower())
+                self.assertNotIn("sorry", d["reply"].lower())
+                self.assertIn("biryani", d["reply"].lower())
+
+        # "show me the menu at X", "what's on the menu at X", "menu at X", "menu of X", "menu for X"
+        for phrase in (
+            "show me the menu at Dosa Co 25",
+            "what's on the menu at Dosa Co 25",
+            "menu at Dosa Co 25",
+            "menu of Dosa Co 25",
+            "menu for Dosa Co 25",
+        ):
+            with self.subTest(phrase=phrase):
+                tok = self._new_user(city="Bengaluru", diet="veg", allergens=[], budget=1000)
+                evs, d = self._chat(tok, phrase)
+                self.assertEqual(d["outcome"], "browsed")
+                self.assertIn("Dosa Co 25", d["reply"])
+                self.assertEqual(self._cart(tok)["items"], [])
+                chips = [data["chips"] for ev, data in evs if ev == "dish_chips"]
+                self.assertTrue(chips and len(chips[0]) >= 2)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

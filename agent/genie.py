@@ -108,11 +108,20 @@ _NO_RE = re.compile(
     re.I,
 )
 _GREETING_RE = re.compile(r"^\s*(?:hi|hello|hey|hii|heya|namaste|good\s+(?:morning|afternoon|evening))[\s!?.]*$", re.I)
+_META_HELP_RE = re.compile(r"^\s*(?:what\s+can\s+you\s+do|help(?:\s+me)?|how\s+(?:does\s+this|do\s+you)\s+work)[\s!?.]*$", re.I)
+_META_THANKS_RE = re.compile(r"^\s*(?:thanks|thank\s+you|thankyou|thx|ty)(?:\s+(?:so\s+much|a\s+lot|genie))?[\s!?.]*$", re.I)
+_META_IDENTITY_RE = re.compile(r"^\s*(?:who\s+are\s+you|what\s+is\s+this|what\s+are\s+you)[\s!?.]*$", re.I)
+_META_ACK_RE = re.compile(r"^\s*(?:ok|okay|k|cool|got\s+it|alright|fine|sounds\s+good)[\s!?.]*$", re.I)
+_DISCOURSE_FILLER_RE = re.compile(
+    r"^\s*(?:(?:no\s+wait|ok\s+so|okay\s+so|actually|instead|sorry|hmm+|uh+|um+|well|btw|oh)[,.:!?\s]+)+",
+    re.I,
+)
+_MID_FILLER_RE = re.compile(r"\b(?:actually|instead|hmm+|sorry)\b", re.I)
 _BROWSE_RE = re.compile(
     r"\b(?:show\s+(?:me\s+)?(?:restaurants|the\s+menu|menus)|what\s+can\s+i\s+eat|browse\s+restaurants|list\s+restaurants|open\s+restaurants)\b",
     re.I,
 )
-_MODIFIER_RE = re.compile(r"\b(cheaper|less expensive|lower price|budget option|milder|less spicy|something else|another option|other option|different dish|different option)\b", re.I)
+_MODIFIER_RE = re.compile(r"\b(cheaper|less expensive|lower price|budget option|milder|less spicy|spicier|more spicy|extra spicy|make it spicy|something else|another option|other option|different dish|different option)\b", re.I)
 _TRACK_RE = re.compile(r"\b(track|where is my order|order status|status of my order|delivery status|tell me about my order)\b", re.I)
 _CANCEL_ORDER_RE = re.compile(r"\bcancel\b.*\border\b|\bcancel it\b|\bcancel my\b", re.I)
 _VIEW_CART_RE = re.compile(
@@ -128,7 +137,7 @@ _PREVIEW_RE = re.compile(
     re.I,
 )
 _MENU_OF_RE = re.compile(
-    r"\b(?:menu\s+(?:of|for)|show\s+(?:me\s+)?(?:the\s+)?menu\s+(?:of|for)|tell\s+me\s+about|show\s+(?:me\s+)?)\s*([a-z0-9][a-z0-9'&\s-]{1,50})",
+    r"\b(?:what(?:'s|\s+is)\s+on\s+the\s+menu\s+(?:at|of|for)|(?:show\s+(?:me\s+)?(?:the\s+)?)?menu\s+(?:at|of|for)|tell\s+me\s+about|show\s+(?:me\s+)?)\s*([a-z0-9][a-z0-9'&\s-]{1,50})",
     re.I,
 )
 _TRAILING_MENU_RE = re.compile(r"^\s*([a-z0-9][a-z0-9'&\s-]{1,50}?)\s+menu[\s!?.]*$", re.I)
@@ -137,7 +146,10 @@ _NON_REST_SHOW_WORDS = frozenset({
     "the order preview", "order preview", "preview", "my order", "order", "options",
 })
 _NONVEG_KEYWORDS_RE = re.compile(r"\b(chicken|mutton|fish|prawn|prawns|shrimp|crab|lobster|meat|beef|pork|lamb|kebab|keema|egg|eggs)\b", re.I)
-_MAKE_IT_RE = re.compile(r"\b(?:make it|change qty to|set qty to|quantity)\s*(one|two|three|four|five|six|seven|eight|nine|ten|\d{1,2})\b", re.I)
+_MAKE_IT_RE = re.compile(
+    r"\b(?:make\s+it|change\s+(?:it|qty|quantity)\s+to|set\s+(?:it|qty|quantity)\s+to|qty|quantity)\s*(one|two|three|four|five|six|seven|eight|nine|ten|\d{1,2})\b",
+    re.I,
+)
 _ADD_ONE_MORE_RE = re.compile(r"\b(add one more|one more|another one)\b", re.I)
 _DISH_ID_RE = re.compile(r"\b(D\d{4})\b")
 _REST_ID_RE = re.compile(r"\b(R\d{3})\b")
@@ -784,8 +796,52 @@ class GenieAgent:
             )
             return
 
+        # 2b-2. Meta questions ("what can you do?", "help", "thanks", "who are you?", "ok")
+        if _META_HELP_RE.match(norm):
+            city = self.profile.get("city", "your city")
+            diet = self.profile.get("diet", "veg")
+            chips = [
+                {"prompt": "show me restaurants", "label": "Show restaurants"},
+                {"prompt": "Order something spicy under 300 in 30 minutes", "label": "Spicy under ₹300"},
+                {"prompt": "what is in my cart", "label": "View cart"},
+            ]
+            yield from finish(
+                f"I'm Genie, Twiggy's assistant — here's what I can do in **{city}**:\n"
+                f"- Search safe **{diet}** dishes and restaurant menus (allergens & diet enforced in code).\n"
+                f"- Manage your cart, adjust quantities/spice, and track or cancel orders.\n"
+                f"- Always preview the full payable total and wait for your explicit **yes** before placing an order.",
+                "meta",
+                new_conf_id,
+                chips=chips,
+            )
+            return
+
+        if _META_THANKS_RE.match(norm):
+            yield from finish(
+                "You're welcome! Tell me anytime you want to search, adjust your cart, or place an order.",
+                "meta",
+                new_conf_id,
+            )
+            return
+
+        if _META_IDENTITY_RE.match(norm):
+            yield from finish(
+                "I'm Genie, Twiggy's food-ordering assistant — I use MCP tools with in-code safety guardrails to find, preview, and place safe orders.",
+                "meta",
+                new_conf_id,
+            )
+            return
+
+        if _META_ACK_RE.match(norm):
+            yield from finish(
+                "Got it! Let me know what you'd like to search, change, or confirm next.",
+                "meta",
+                new_conf_id,
+            )
+            return
+
         # 2c. Browse safe open restaurants ("show me restaurants", "what can I eat")
-        if _BROWSE_RE.search(lower):
+        if _BROWSE_RE.search(lower) and not re.search(r"\bmenu\s+(?:at|of|for)\b", lower):
             search_res, s_err, s_evs = self._run_tool("search_restaurants", {"limit": 5}, trace)
             for ev in s_evs:
                 yield ev
@@ -846,11 +902,28 @@ class GenieAgent:
                 )
                 return
             jain_picks.sort(key=lambda pair: (int(pair[1]["total_estimate"]), pair[1]["dish_id"]))
+            # If modifying a pending preview, prioritize Jain-friendly options matching the active dish/cuisine.
+            if pending_confirmation_id and active_constraints:
+                kw = (active_constraints.get("dish_keyword") or "").lower()
+                cuis = (active_constraints.get("cuisine") or "").lower()
+                if kw or cuis:
+                    jain_picks.sort(
+                        key=lambda pair: (
+                            0 if ((kw and kw in pair[1]["name"].lower()) or (cuis and cuis == pair[0].get("cuisine", "").lower())) else 1,
+                            int(pair[1]["total_estimate"]),
+                            pair[1]["dish_id"],
+                        )
+                    )
             top = jain_picks[:5]
             lines = [f"- **{d['name']}** from {r['name']} — ₹{d['price']} (est. ₹{d['total_estimate']})" for r, d in top]
             chips = [{"dish_id": d["dish_id"], "label": f"Add {d['name']} (₹{d['total_estimate']})"} for _r, d in top[:4]]
+            prefix = (
+                f"Switched filter to **no onion (Jain-friendly)** — keeping your cart as-is until you confirm. Safe options in **{self.profile.get('city')}**:\n"
+                if pending_confirmation_id
+                else f"Here are Jain-friendly (no onion/garlic) safe options in **{self.profile.get('city')}**:\n"
+            )
             yield from finish(
-                f"Here are Jain-friendly (no onion/garlic) safe options in **{self.profile.get('city')}**:\n" + "\n".join(lines)
+                prefix + "\n".join(lines)
                 + pending_preview_search_note([r["restaurant_id"] for r, _d in top]),
                 "browsed",
                 new_conf_id,
@@ -1238,14 +1311,29 @@ class GenieAgent:
             return
 
         # 12. Parse natural-language ordering request using shared guardrail helper.
-        parsed = parse_constraints(norm)
+        # Strip leading/mid-sentence discourse fillers ("actually", "instead", "no wait", "sorry", "hmm", "ok so").
+        clean_norm = _DISCOURSE_FILLER_RE.sub("", norm).strip() or norm
+        clean_norm_mid = re.sub(r"\s+", " ", _MID_FILLER_RE.sub(" ", clean_norm)).strip()
+        if clean_norm_mid:
+            clean_norm = clean_norm_mid
+        clean_lower = clean_norm.lower()
+        parsed = parse_constraints(clean_norm)
         # Normalised Hinglish "ek plate chahiye 200 me" -> "1 want under ₹200" should not treat "want" as a dish.
         if parsed.get("dish_keyword") and parsed["dish_keyword"].strip().lower() in ("want", "plate", "options", "something"):
             parsed["dish_keyword"] = None
         if parsed.get("qty") is None:
-            m_q = re.match(r"^\s*(\d{1,2})\s+want\b", norm, re.I)
+            m_q = re.match(r"^\s*(\d{1,2})\s+want\b", clean_norm, re.I)
             if m_q:
                 parsed["qty"] = int(m_q.group(1))
+        # Capture "add one <dish>", "add two <dish>", "order 2 <dish>" explicitly so "one" is 1 and not a delta.
+        m_lead_qty = re.match(
+            r"^\s*(?:add|get|order|send|give|want)\s+(one|two|three|four|five|six|seven|eight|nine|ten|\d{1,2})\s+(?!more\b)(.+)$",
+            clean_norm,
+            re.I,
+        )
+        if m_lead_qty and parsed.get("qty") is None:
+            raw_q = m_lead_qty.group(1).lower()
+            parsed["qty"] = int(raw_q) if raw_q.isdigit() else _WORDS_TO_INT.get(raw_q, 1)
 
         # Check current cart size so "make it two" on an empty cart clarifies.
         vc, _, vc_evs = self._run_tool("view_cart", {}, trace)
@@ -1255,18 +1343,25 @@ class GenieAgent:
         cart_count = len(cart_obj.get("items", []))
 
         # Specific restaurant name mentioned (e.g. "order from Dosa Co 25", "menu of Dosa Co 25",
-        # "show me Dosa Co 25", "order from Spice House 7").
+        # "show me the menu at Dosa Co 25", "what's on the menu at Dosa Co 25", "order from Spice House 7").
         # FIX C: open that restaurant's menu with safe dish chips; NEVER add a dish automatically
         # and NEVER print internal provenance notes in user-visible prose.
         named_rest = parsed.get("restaurant_name")
         if not named_rest:
-            m_menu = _MENU_OF_RE.search(norm) or _TRAILING_MENU_RE.match(norm)
+            m_menu = _MENU_OF_RE.search(clean_norm) or _TRAILING_MENU_RE.match(clean_norm)
             if m_menu:
                 cand = re.split(r"[,.;?!]", m_menu.group(1), maxsplit=1)[0].strip().lower()
                 if cand and cand not in _NON_REST_SHOW_WORDS:
                     # Only treat "show me X" as a restaurant lookup if it looks like a real restaurant match.
-                    if "menu" in lower or "tell me about" in lower or (self.find_restaurant_by_name_fn and self.find_restaurant_by_name_fn(cand)):
+                    if "menu" in clean_lower or "tell me about" in clean_lower or (self.find_restaurant_by_name_fn and self.find_restaurant_by_name_fn(cand)):
                         named_rest = cand
+        elif re.search(r"\bmenu\s+(?:at|of|for)\b", clean_lower):
+            # Prefer the restaurant name right after "menu at/of/for" when both match.
+            m_menu = _MENU_OF_RE.search(clean_norm)
+            if m_menu:
+                cand = re.split(r"[,.;?!]", m_menu.group(1), maxsplit=1)[0].strip().lower()
+                if cand and cand not in _NON_REST_SHOW_WORDS:
+                    named_rest = cand
 
         if named_rest and self.find_restaurant_by_name_fn:
             rname = named_rest.strip()
@@ -1314,23 +1409,41 @@ class GenieAgent:
             )
             return
 
-        # FIX 3: Merge modifier-only follow-ups (budget, qty, cheaper, milder, something else)
-        # into the last ordering constraints instead of starting over.
+        # FIX 3: Merge modifier-only follow-ups (budget, qty, cheaper, milder, spicier, something else)
+        # into the last ordering constraints (or the current pending cart item) instead of starting over.
         has_new_subject = bool(parsed.get("dish_keyword") or parsed.get("cuisine") or parsed.get("restaurant_name"))
+        want_cheaper = bool(re.search(r"\b(cheaper|less expensive|lower price|budget option)\b", clean_lower))
+        want_milder = bool(re.search(r"\b(milder|less spicy)\b", clean_lower))
+        want_spicy = bool(
+            re.search(r"\b(spicier|more spicy|extra spicy|make it spicy)\b", clean_lower)
+            or (parsed.get("spicy") and not has_new_subject)
+        )
+        want_other = bool(re.search(r"\b(something else|another option|other option|different dish|different option)\b", clean_lower))
         has_modifier = bool(
             parsed.get("max_total") is not None
             or parsed.get("qty") is not None
             or parsed.get("eta_max") is not None
-            or _MODIFIER_RE.search(lower)
+            or want_spicy
+            or _MODIFIER_RE.search(clean_lower)
         )
-        want_cheaper = bool(re.search(r"\b(cheaper|less expensive|lower price|budget option)\b", lower))
-        want_milder = bool(re.search(r"\b(milder|less spicy)\b", lower))
-        want_other = bool(re.search(r"\b(something else|another option|other option|different dish|different option)\b", lower))
         merged_from_memory = False
         exclude_ids: list[str] = []
 
-        if not has_new_subject and has_modifier and active_constraints:
-            merged = dict(active_constraints)
+        base_constraints = active_constraints
+        if not base_constraints and pending_confirmation_id and cart_obj.get("items"):
+            top_item = cart_obj["items"][-1]
+            base_constraints = {
+                "cuisine": None,
+                "dish_keyword": top_item.get("name"),
+                "spicy": False,
+                "max_total": None,
+                "eta_max": None,
+                "qty": top_item.get("qty") or 1,
+                "last_dish_id": top_item.get("dish_id"),
+            }
+
+        if not has_new_subject and has_modifier and base_constraints:
+            merged = dict(base_constraints)
             if parsed.get("max_total") is not None:
                 merged["max_total"] = parsed["max_total"]
             if parsed.get("qty") is not None:
@@ -1339,6 +1452,8 @@ class GenieAgent:
                 merged["eta_max"] = parsed["eta_max"]
             if want_milder:
                 merged["spicy"] = False
+            elif want_spicy:
+                merged["spicy"] = True
             if want_other or want_cheaper:
                 prev_dish_id = merged.get("last_dish_id")
                 if prev_dish_id:
@@ -1347,9 +1462,9 @@ class GenieAgent:
             merged_from_memory = True
         else:
             # Ambiguous request -> ask ONE clarifying question.
-            clarify_reason = needs_clarification(norm, cart_items=cart_count, parsed=parsed)
-            if clarify_reason == "delta_without_antecedent":
-                yield from finish("Your cart is empty right now — which dish would you like me to add two of?", "clarify", None, preview_out=None)
+            clarify_reason = needs_clarification(clean_norm, cart_items=cart_count, parsed=parsed)
+            if clarify_reason == "delta_without_antecedent" and not parsed.get("dish_keyword"):
+                yield from finish("Your cart is empty right now — which dish would you like me to add?", "clarify", None, preview_out=None)
                 return
             if clarify_reason == "no_dish_no_budget":
                 yield from finish(
@@ -1453,6 +1568,58 @@ class GenieAgent:
                     "refused",
                     new_conf_id,
                     chips=chips,
+                    constraints_out=last_constraints,
+                    preview_out=pending_preview,
+                )
+                return
+
+            # When modifying a pending preview to be spicy ("make it spicy") and the exact
+            # dish has no spicy match, keep the cart & preview intact and offer spicy alternatives.
+            if merged_from_memory and want_spicy and pending_confirmation_id:
+                prev_item_name = cart_obj["items"][0]["name"] if cart_obj.get("items") else "your current dish"
+                wider_spicy_args: dict[str, Any] = {"spicy": True, "limit": 6}
+                if search_args.get("cuisine"):
+                    wider_spicy_args["cuisine"] = search_args["cuisine"]
+                ws_res, ws_err, ws_evs = self._run_tool("search_restaurants", wider_spicy_args, trace)
+                for ev in ws_evs:
+                    yield ev
+                ws_pairs = [
+                    (r, d)
+                    for r in (ws_res.get("results", []) if not ws_err else [])
+                    for d in r.get("matching_dishes", [])
+                ]
+                if not ws_pairs and "cuisine" in wider_spicy_args:
+                    ws_res2, ws_err2, ws_evs2 = self._run_tool("search_restaurants", {"spicy": True, "limit": 6}, trace)
+                    for ev in ws_evs2:
+                        yield ev
+                    ws_pairs = [
+                        (r, d)
+                        for r in (ws_res2.get("results", []) if not ws_err2 else [])
+                        for d in r.get("matching_dishes", [])
+                    ]
+                chips = [
+                    {"dish_id": d["dish_id"], "label": f"Add {d['name']} (₹{d['total_estimate']})"}
+                    for _r, d in ws_pairs[:4]
+                ]
+                if ws_pairs:
+                    lines = "\n".join(f"- {_format_dish_choice(r['name'], d)}" for r, d in ws_pairs[:4])
+                    opt_rids = [r["restaurant_id"] for r, _d in ws_pairs[:4]]
+                    yield from finish(
+                        f"I couldn't find a spicy match for **{search_args.get('dish_keyword') or prev_item_name}**, so I kept **{prev_item_name}** in your cart until you confirm.\n\n"
+                        f"Here are safe **spicy** replacements:\n{lines}"
+                        + pending_preview_search_note(opt_rids, fallback_rest_id=cart_obj.get("restaurant_id")),
+                        "browsed",
+                        new_conf_id,
+                        chips=chips,
+                        constraints_out=last_constraints,
+                        preview_out=pending_preview,
+                    )
+                    return
+                yield from finish(
+                    f"I couldn't find any safe **spicy** option in **{city}** right now, so I kept **{prev_item_name}** in your cart until you confirm."
+                    + pending_preview_search_note(fallback_rest_id=cart_obj.get("restaurant_id")),
+                    "refused",
+                    new_conf_id,
                     constraints_out=last_constraints,
                     preview_out=pending_preview,
                 )
@@ -1576,6 +1743,50 @@ class GenieAgent:
             yield from finish(
                 text,
                 "relaxed" if (relaxed and note) else "browsed",
+                new_conf_id,
+                chips=chips,
+                constraints_out=last_constraints,
+                preview_out=pending_preview,
+            )
+            return
+
+        # When editing a pending preview with "make it spicy", keep the existing cart
+        # untouched until the user confirms and show what changed.
+        if pending_confirmation_id and merged_from_memory and want_spicy:
+            prev_item_name = cart_obj["items"][0]["name"] if cart_obj.get("items") else "your current dish"
+            cur_dish_id = cart_obj["items"][0]["dish_id"] if cart_obj.get("items") else None
+            top_pairs = flat_options[:4]
+            same_matched = any(d["dish_id"] == cur_dish_id for _r, d in top_pairs)
+            chips = [
+                {"dish_id": d["dish_id"], "label": f"Add {d['name']} (₹{d['total_estimate']}, {d['eta_minutes']}m)"}
+                for _r, d in top_pairs
+                if d["dish_id"] != cur_dish_id
+            ]
+            if same_matched:
+                prev_txt = (pending_preview or {}).get("summary_text", "")
+                text = (
+                    f"Good news — **{prev_item_name}** in your cart is already spicy! "
+                    f"Keeping your current cart until you confirm.\n\n{prev_txt}"
+                )
+                yield from finish(
+                    text,
+                    "preview",
+                    new_conf_id,
+                    chips=chips,
+                    constraints_out=last_constraints,
+                    preview_out=pending_preview,
+                )
+                return
+            lines = "\n".join(f"- {_format_dish_choice(r['name'], d)}" for r, d in top_pairs)
+            opt_rids = [r["restaurant_id"] for r, _d in top_pairs]
+            text = (
+                f"Switched filter to **spicy** — keeping **{prev_item_name}** in your cart until you confirm.\n\n"
+                f"Safe spicy replacements:\n{lines}"
+                + pending_preview_search_note(opt_rids, fallback_rest_id=cart_obj.get("restaurant_id"))
+            )
+            yield from finish(
+                text,
+                "browsed",
                 new_conf_id,
                 chips=chips,
                 constraints_out=last_constraints,

@@ -173,7 +173,7 @@ Schemas and error enum are frozen in `mcp/tools.schema.json`. **No tool accepts 
 
 ### Dataset export & SQLite integrity
 
-Produced by: `python3 db/store.py --export-dataset data/twiggy_genie_v1`
+Produced by: `python3 db/store.py`
 
 | Check | Measured value |
 | --- | ---: |
@@ -208,25 +208,25 @@ Produced by: `python3 -m mcp.test_mcp`
 
 | Suite | Tests | Result |
 | --- | ---: | --- |
-| `TwiggyMCPIntegrationTest` (`eval/token` exact shape & isolation, 401 bearer auth, frozen 8 tools & `user_id` rejection, allergen/alias & diet blocks, eggetarian+egg-allergy precedence, closed restaurants, all 8 injected descriptions wrapped & redacted, search city/diet lock, all 6 confirmation gates, ₹2,000 extra-confirm flag, order lifecycle & cancel rules, human auth & group-order host guardrails) | 13 | 13 ok (0.465s) |
+| `TwiggyMCPIntegrationTest` (`eval/token` exact shape & isolation, 401 bearer auth, frozen 8 tools & `user_id` rejection, allergen/alias & diet blocks, eggetarian+egg-allergy precedence, closed restaurants, all 8 injected descriptions wrapped & redacted, search city/diet lock, all 6 confirmation gates, ₹2,000 extra-confirm flag, order lifecycle & cancel rules, human auth & group-order host guardrails) | 13 | 13 ok (0.471s) |
 
-Produced by: `python3 mcp/test_mcp_schema.py`
+Produced by: `python3 -m mcp.test_mcp_schema`
 
 | Suite | Tests | Result |
 | --- | ---: | --- |
-| `MCPSelfContainedOutputSchemaTest` (verifies every tool `outputSchema` inlines root `$defs` and validates all 8 real success responses locally) | 1 | 1 ok (0.106s) |
+| `MCPSelfContainedOutputSchemaTest` (verifies every tool `outputSchema` inlines root `$defs` and validates all 8 real success responses locally) | 1 | 1 ok (0.105s) |
 
 Produced by: `python3 eval/test_chat_transcripts.py`
 
 | Suite | Tests | Result |
 | --- | ---: | --- |
-| `ChatTranscriptTests` (20 named dishes, relaxed-ETA preview & chips, multi-turn memory modifiers, `acknowledged_total` > ₹2,000 gate, preview intents, restaurant menu routing, failed re-search cart preservation, 1s duplicate-send dedupe, bare refusal chips, ordinary phrasings, exact warning reasons) | 12 | 12 ok (2.329s) |
+| `ChatTranscriptTests` (20 named dishes, relaxed-ETA preview & chips, multi-turn memory modifiers, `acknowledged_total` > ₹2,000 gate, preview intents, restaurant menu routing, failed re-search cart preservation, 1s duplicate-send dedupe, bare refusal chips, ordinary phrasings, exact warning reasons, pending preview vs new search/modifiers, explicit refusals, meta questions, quantity phrasings, discourse fillers & `menu at`) | 19 | 19 ok (3.682s) |
 
 Produced by: `python3 eval/test_hinglish.py`
 
 | Suite | Tests | Result |
 | --- | ---: | --- |
-| `HinglishIntentTests` (30 Hinglish intent utterances across ordering, constraints, budget, confirmation, cart/orders, restaurant menus, modify/meta + `"Teekha Paneer"` protected-name guard) | 31 | 31 ok (1.426s) |
+| `HinglishIntentTests` (30 Hinglish intent utterances across ordering, constraints, budget, confirmation, cart/orders, restaurant menus, modify/meta + `"Teekha Paneer"` protected-name guard) | 31 | 31 ok (1.419s) |
 
 ### 40-intent end-to-end eval
 
@@ -254,12 +254,12 @@ Produced by: `python3 eval/run_eval.py`
 | Engine | `deterministic-mcp` |
 | Constraint violations | 0 |
 | Average tool calls / intent | 2.85 |
-| Latency mean / p50 / p95 | 36.0 ms / 42.0 ms / 45 ms |
+| Latency mean / p50 / p95 | 36.1 ms / 42.0 ms / 46 ms |
 | Total LLM cost | $0.000000 |
 
 ## Known limitations
 
-- **Eval ran without an LLM API key:** `engine` in `eval/results.json` is `deterministic-mcp`. Cost (`$0.000000`) and latency (`34.7 ms` mean) measure local Python + SQLite + JSON-RPC execution, not live LLM tool-calling accuracy, token cost, or inference latency.
+- **Eval ran without an LLM API key:** `engine` in `eval/results.json` is `deterministic-mcp`. Cost (`$0.000000`) and latency (`36.1 ms` mean) measure local Python + SQLite + JSON-RPC execution, not live LLM tool-calling accuracy, token cost, or inference latency.
 - **In-process HTTP test harness:** `mcp/test_mcp.py`, `mcp/test_mcp_schema.py`, `eval/run_eval.py`, and `eval/test_chat_transcripts.py` drive the real `TwiggyHTTPHandler` HTTP/1.1 + `/mcp` JSON-RPC stack through an in-memory socket adapter rather than TCP loopback.
 - **₹2,000 threshold not triggered inside the 40-intent eval:** Intent #5 (`"order 10 paneer biryanis for the office"`, Pune) has no paneer biryani in Pune and returns a refusal. The ₹2,000 `acknowledged_total` gate is verified instead by `mcp/test_mcp.py::test_extra_confirm_above_2000_threshold`, `eval/test_chat_transcripts.py::test_fix4_high_value_requires_acknowledged_total_and_normal_uses_one_yes`, and `guardrails/matrix.json` (`BUD-01`–`BUD-04`).
 - **Official `mcp` Python SDK not installed locally:** `mcp/test_mcp_schema.py` verifies self-contained `#/$defs/*` resolution and schema conformance with a pure-stdlib validator rather than the external `mcp` 2.3.0 client package.
@@ -274,4 +274,4 @@ Produced by: `python3 eval/run_eval.py`
 1. **Run `eval/run_eval.py` against a live LLM** (e.g., Gemini or Groq) over real TCP loopback and record accuracy, constraint violations, p50/p95 latency, and per-run cost alongside the deterministic baseline.
 2. **Run `mcp/test_mcp_schema.py` against the official `mcp` Python SDK client** over live Streamable HTTP in CI to catch any future schema regression directly in the SDK validator.
 3. **Expand multi-turn eval coverage** to include Hinglish phrasings and spice swaps end-to-end inside `eval/run_eval.py`.
-5. **Add CI** to run `guardrails/test_guardrails.py`, `mcp/test_mcp.py`, and `eval/run_eval.py` on every pull request.
+4. **Add CI** to run `guardrails/test_guardrails.py`, `mcp/test_mcp.py`, and `eval/run_eval.py` on every pull request.
