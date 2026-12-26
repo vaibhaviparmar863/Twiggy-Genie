@@ -10,7 +10,7 @@ Writes:
     docs/intent-feasibility.md      which intents the dataset can actually satisfy, per city
 
 Usage:
-    python3 eval/build_matrix.py --dataset ../twiggy_genie_v1
+    python3 eval/build_matrix.py --dataset data/twiggy_genie_v1
 """
 
 from __future__ import annotations
@@ -64,7 +64,7 @@ def scenario_key(text: str) -> str:
 
 def main() -> None:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--dataset", default="../twiggy_genie_v1")
+    ap.add_argument("--dataset", default="data/twiggy_genie_v1")
     ap.add_argument("--out-dir", default=ROOT)
     args = ap.parse_args()
 

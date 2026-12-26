@@ -31,10 +31,11 @@ If a change seems to require touching one of these, stop and report it instead.
 Keep these boundaries. A change that crosses one needs a note in the PR description saying why.
 
 ```
-db/            schema, seed, verification        owns: tables, constraints, migrations
-  schema.sql          hand-written, reviewed
+db/            schema, seed, verification        owns: tables, constraints, SQLite runtime
+  store.py            SQLite runtime adapter (auto-seeded from seed.sql into db/twiggy.db)
+  schema.sql          reference Postgres DDL (not wired to runtime)
   seed.py             generates seed.sql from the dataset; never edit seed.sql by hand
-  verify_seed.sql     assertions; must pass after any seed change
+  verify_seed.sql     reference Postgres assertions for seed.sql
 api/           commerce API (REST)                owns: HTTP routes, auth, carts, orders, simulator
 mcp/           MCP server                         owns: tool registration, arg validation, response shapes
   tools.schema.json   the contract; keep in sync with the code that validates
@@ -43,7 +44,7 @@ agent/         Genie (LLM orchestration)          owns: prompts, tool selection,
 guardrails/    rules as functions                 owns: allergen, diet, budget, confirmation, sanitisation
   reference_guardrails.py   the reference implementation; the TS port must match it case for case
   matrix.json         acceptance cases; regenerate with eval/build_matrix.py
-web/           Next.js/React UI                   owns: presentation only
+web/           zero-build HTML/CSS/JS UI          owns: presentation only
 eval/          the M6 harness                     owns: running intents, metrics, README numbers
 docs/          contract, data quality, decisions
 ```
@@ -82,8 +83,8 @@ Full numbers in `docs/data-quality.md`. The ones that cause bugs:
 
 ## Definition of done for a feature
 
-- It has a row in `guardrails/matrix.json` if it touches a safety rule, and `python3 guardrails/test_guardrails.py` is green.
-- `psql -f db/verify_seed.sql` is green after any schema or seed change.
+- It has a row in `guardrails/matrix.json` if it touches a safety rule, and `python3 -m guardrails.test_guardrails` is green (runs standalone from a clean clone, no sibling dataset folder needed).
+- `python3 db/store.py` reports integrity OK after any schema or seed change (SQLite is the runtime database; `db/schema.sql` and `db/verify_seed.sql` are reference Postgres SQL only).
 - The README numbers come from a run of `eval/`, not from memory.
 - A new error path returns a code from the enum, not a bare 500.
 - A new tool argument appears in `mcp/tools.schema.json` in the same commit as the code.
@@ -91,15 +92,23 @@ Full numbers in `docs/data-quality.md`. The ones that cause bugs:
 ## Commands
 
 ```bash
-# database
-psql "$DATABASE_URL" -f db/schema.sql
-python3 db/seed.py --dataset ../twiggy_genie_v1 --out db/seed.sql --report docs/data-quality.md
-psql "$DATABASE_URL" -f db/seed.sql
-psql "$DATABASE_URL" -f db/verify_seed.sql
+# runtime server (auto-creates and seeds db/twiggy.db from db/seed.sql on first run)
+python3 -m api.server --host 127.0.0.1 --port 8000
 
-# guardrails and matrix
-python3 eval/build_matrix.py --dataset ../twiggy_genie_v1
-python3 guardrails/test_guardrails.py --dataset ../twiggy_genie_v1 --verbose
+# database integrity check (SQLite runtime)
+python3 db/store.py
+
+# verification suites (all runnable from a clean clone with no external DB or dataset)
+python3 -m mcp.test_mcp
+python3 -m mcp.test_mcp_schema
+python3 -m guardrails.test_guardrails
+python3 eval/run_eval.py
+python3 eval/test_chat_transcripts.py
+
+# regenerating matrix / seed from a local dataset export
+python3 db/store.py --export-dataset data/twiggy_genie_v1
+python3 db/seed.py --dataset data/twiggy_genie_v1 --out db/seed.sql --report docs/data-quality.md
+python3 eval/build_matrix.py --dataset data/twiggy_genie_v1
 ```
 
 ## Style

@@ -52,10 +52,10 @@ _BROWSE_RE = re.compile(
     re.I,
 )
 _MODIFIER_RE = re.compile(r"\b(cheaper|less expensive|lower price|budget option|milder|less spicy|something else|another option|other option|different dish|different option)\b", re.I)
-_TRACK_RE = re.compile(r"\b(track|where is my order|order status|status of my order|delivery status)\b", re.I)
+_TRACK_RE = re.compile(r"\b(track|where is my order|order status|status of my order|delivery status|tell me about my order)\b", re.I)
 _CANCEL_ORDER_RE = re.compile(r"\bcancel\b.*\border\b|\bcancel it\b|\bcancel my\b", re.I)
 _VIEW_CART_RE = re.compile(
-    r"\b(?:view|show|check|what(?:'s|\s+is)\s+in)\s+(?:my\s+)?cart\b|^\s*(?:my\s+)?cart(?:\s+please)?\s*$",
+    r"\b(?:view|show|check|tell\s+me\s+about|what(?:'s|\s+is)\s+in)\s+(?:my\s+)?cart\b|^\s*(?:my\s+)?cart(?:\s+please)?\s*$",
     re.I,
 )
 _CLEAR_CART_RE = re.compile(r"\b(clear|empty|reset)\s+(my\s+)?cart\b", re.I)

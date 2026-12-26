@@ -9,7 +9,7 @@ because every eval run must start from a fresh user created by
 POST /api/eval/token.
 
 Usage:
-    python3 db/seed.py --dataset ../twiggy_genie_v1 --out db/seed.sql \
+    python3 db/seed.py --dataset data/twiggy_genie_v1 --out db/seed.sql \
         --report docs/data-quality.md
 
 Exit code 1 if the dataset fails a structural check (bad id, orphan dish,
@@ -89,7 +89,7 @@ def copy_block(table: str, columns: list[str], rows: list[list[str]]) -> str:
 
 def main() -> None:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--dataset", default="../twiggy_genie_v1", help="folder holding restaurants.json and dishes.json")
+    ap.add_argument("--dataset", default="data/twiggy_genie_v1", help="folder holding restaurants.json and dishes.json")
     ap.add_argument("--out", default="db/seed.sql")
     ap.add_argument("--report", default="docs/data-quality.md")
     ap.add_argument("--config", default=os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "config", "config.json"))

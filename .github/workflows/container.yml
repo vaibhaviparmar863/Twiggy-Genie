@@ -1,0 +1,74 @@
+name: Container Smoke Test
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  docker-smoke:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Build Docker image
+        run: docker build -t twiggy-genie:ci .
+
+      - name: Start container
+        run: |
+          docker run -d --name twiggy-ci \
+            -p 8000:8000 \
+            -e HOST=0.0.0.0 \
+            -e PORT=8000 \
+            -e SIMULATOR_INTERVAL_SECONDS=0 \
+            twiggy-genie:ci
+
+      - name: Wait for container healthcheck
+        run: |
+          for i in $(seq 1 30); do
+            status=$(docker inspect --format='{{.State.Health.Status}}' twiggy-ci 2>/dev/null || echo "starting")
+            echo "Attempt $i: health=$status"
+            if [ "$status" = "healthy" ]; then
+              exit 0
+            fi
+            sleep 2
+          done
+          docker logs twiggy-ci
+          exit 1
+
+      - name: Verify /api/health, /, POST /api/eval/token, and POST /mcp
+        run: |
+          set -euo pipefail
+          echo "=== 1. GET /api/health ==="
+          curl -fsS http://127.0.0.1:8000/api/health
+          echo ""
+
+          echo "=== 2. GET / ==="
+          code=$(curl -fsS -o /dev/null -w "%{http_code}" http://127.0.0.1:8000/)
+          echo "HTTP $code"
+          test "$code" -eq 200
+
+          echo "=== 3. GET /favicon.ico and /favicon.svg ==="
+          test "$(curl -fsS -o /dev/null -w "%{http_code}" http://127.0.0.1:8000/favicon.ico)" -eq 200
+          test "$(curl -fsS -o /dev/null -w "%{http_code}" http://127.0.0.1:8000/favicon.svg)" -eq 200
+
+          echo "=== 4. POST /api/eval/token ==="
+          tok_json=$(curl -fsS -X POST http://127.0.0.1:8000/api/eval/token \
+            -H "Content-Type: application/json" \
+            -d '{"diet":"veg","allergens":["peanut"],"city":"Bengaluru","budget":500}')
+          echo "$tok_json"
+          token=$(python3 -c 'import json,sys; d=json.loads(sys.argv[1]); assert list(d.keys())==["token"]; print(d["token"])' "$tok_json")
+
+          echo "=== 5. POST /mcp search_restaurants ==="
+          mcp_resp=$(curl -fsS -X POST http://127.0.0.1:8000/mcp \
+            -H "Content-Type: application/json" \
+            -H "Authorization: Bearer $token" \
+            -d '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"search_restaurants","arguments":{"limit":2}}}')
+          echo "$mcp_resp" | python3 -c 'import json,sys; r=json.load(sys.stdin); assert not r["result"]["isError"]; assert len(r["result"]["structuredContent"]["results"]) >= 1; print("MCP search_restaurants OK:", len(r["result"]["structuredContent"]["results"]), "result(s)")'
+
+      - name: Cleanup container
+        if: always()
+        run: docker rm -f twiggy-ci || true

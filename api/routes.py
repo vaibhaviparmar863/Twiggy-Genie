@@ -356,6 +356,34 @@ def make_handler(service: TwiggyService, mcp_server: TwiggyMCPServer, server_url
                     self.end_headers()
                     return
 
+                if path == "/favicon.ico":
+                    ico_path = os.path.join(WEB_DIR, "favicon.ico")
+                    if os.path.isfile(ico_path):
+                        with open(ico_path, "rb") as fh:
+                            data = fh.read()
+                        self.send_response(200)
+                        self._cors_headers()
+                        self.send_header("Content-Type", "image/x-icon")
+                        self.send_header("Cache-Control", "public, max-age=86400")
+                        self.send_header("Content-Length", str(len(data)))
+                        self.end_headers()
+                        self.wfile.write(data)
+                        return
+
+                if path == "/favicon.svg":
+                    svg_path = os.path.join(WEB_DIR, "favicon.svg")
+                    if os.path.isfile(svg_path):
+                        with open(svg_path, "rb") as fh:
+                            data = fh.read()
+                        self.send_response(200)
+                        self._cors_headers()
+                        self.send_header("Content-Type", "image/svg+xml; charset=utf-8")
+                        self.send_header("Cache-Control", "public, max-age=86400")
+                        self.send_header("Content-Length", str(len(data)))
+                        self.end_headers()
+                        self.wfile.write(data)
+                        return
+
                 if path == "/api/health":
                     cfg = service.db.load_config()
                     self._send_json(200, {

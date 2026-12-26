@@ -1,6 +1,6 @@
 # Deployment Guide
 
-A live cloud deployment could not be executed from this environment (no `docker`, `render`, `flyctl`, or `railway` CLI, and no host credentials or outbound network access). This document captures the exact steps to deploy the container image defined in [Dockerfile](Dockerfile) to a free container host.
+A live deploy cannot be executed from this environment (no `docker`, `render`, `flyctl`, or `railway` CLI, and no host credentials or outbound network). Use the one-click [render.yaml](render.yaml) blueprint below: in Render, choose **New → Blueprint**, select `vaibhaviparmar863/Twiggy-Genie`, click **Apply**, and copy the live HTTPS URL into the top of `README.md`.
 
 ## Required environment variables
 

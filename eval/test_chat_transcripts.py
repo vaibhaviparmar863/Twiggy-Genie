@@ -371,12 +371,14 @@ class ChatTranscriptTests(unittest.TestCase):
         phrases = [
             "hi", "hello", "hey",
             "what is in my cart", "what's in my cart", "my cart", "cart please",
+            "tell me about my cart", "tell me about my order",
             "show me restaurants", "show me the menu", "what can I eat",
         ]
         for p in phrases:
             with self.subTest(phrase=p):
                 _, done = self._chat(tok, p)
                 self.assertNotIn("What kind of food are you in the mood for", done["reply"])
+                self.assertNotIn("couldn't find", done["reply"].lower() if "order" not in p else "")
 
     # ---------------------------------------------------------------------- FIX 8
     def test_fix8_real_reason_in_extra_confirm_warning(self) -> None:

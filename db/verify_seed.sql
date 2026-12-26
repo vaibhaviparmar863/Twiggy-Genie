@@ -1,7 +1,8 @@
--- Assertions to run after db/schema.sql and db/seed.sql.
---   psql "$DATABASE_URL" -f db/schema.sql
---   psql "$DATABASE_URL" -f db/seed.sql
---   psql "$DATABASE_URL" -f db/verify_seed.sql
+-- Reference Postgres assertions to run after db/schema.sql and db/seed.sql.
+-- (Note: SQLite via db/store.py is the runtime DB; run `python3 db/store.py` for runtime checks.)
+--   psql "<postgres-uri>" -f db/schema.sql
+--   psql "<postgres-uri>" -f db/seed.sql
+--   psql "<postgres-uri>" -f db/verify_seed.sql
 -- Every block raises if the seed is wrong, so a green run is evidence, not a vibe.
 
 \echo 'row counts'

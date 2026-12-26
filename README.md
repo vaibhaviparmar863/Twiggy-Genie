@@ -1,5 +1,7 @@
 # Twiggy + Genie
 
+[![Container Smoke Test](https://github.com/vaibhaviparmar863/Twiggy-Genie/actions/workflows/container.yml/badge.svg)](https://github.com/vaibhaviparmar863/Twiggy-Genie/actions/workflows/container.yml)
+
 Twiggy is a food-ordering backend, remote MCP server, and streaming web agent (**Genie**) across 6 Indian cities (Bengaluru, Chennai, Delhi, Hyderabad, Mumbai, Pune), seeded with 120 restaurants (`R001`–`R120`) and 3,000 dishes (`D0001`–`D3000`). Safety rules—allergens, diet, closed restaurants, prompt-injection redaction, payable-total budgets, and single-use confirmation IDs—are enforced in Python code inside the tool layer, not only in prompts.
 
 > Design & internals: see [ARCHITECTURE.md](ARCHITECTURE.md). Container deployment guide (Render / Fly.io / Railway / `docker compose`): see [DEPLOY.md](DEPLOY.md).
